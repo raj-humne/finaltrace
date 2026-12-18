@@ -146,6 +146,10 @@ def _compute_base_anchor() -> dt.datetime:
 
 
 DEMO_BASE_ANCHOR = _compute_base_anchor()
+# First midnight after the baseline: every injected event lands on or after
+# it, so everything earlier is identical on every run and can be cached
+# (scores) or left in place (DB rows) instead of recomputed per click.
+LIVE_START = dt.datetime.combine(DEMO_BASE_ANCHOR.date() + dt.timedelta(days=1), dt.time())
 
 # The one write lock for this demo's CSVs + the DB rows this endpoint owns.
 # A live demo is one operator at a time by nature; this only guards against
@@ -237,7 +241,7 @@ def _injection_anchor(user_id: str, span: dt.timedelta = dt.timedelta(0)) -> dt.
     last injected event (their steps stay in order and join one incident)
     or the baseline's end. Other employees' attacks do not push it."""
     now = dt.datetime.now().replace(microsecond=0)
-    candidates = [now - span, DEMO_BASE_ANCHOR]
+    candidates = [now - span, LIVE_START]
     latest = _latest_injected_ts(user_id)
     if latest is not None:
         candidates.append(latest + STEP_GAP)
@@ -454,17 +458,105 @@ def _baseline_cache(cfg: Config) -> dict:
     key = (_dir_signature(backup), cfg.version)
     with _BASELINE_LOCK:
         if _BASELINE.get("key") != key:
+            from engine.detect.anomaly import score_anomaly
+            from engine.features.baseline import add_baselines
+
             events, _ = load_events(backup, cfg)
             org = load_org(DEMO_RAW_DIR)
+            features = build_features(events, org, cfg)
+            scored = score_anomaly(add_baselines(features, cfg), cfg)
             _BASELINE.clear()
-            _BASELINE.update(key=key, org=org, events=events,
-                             features=build_features(events, org, cfg))
+            _BASELINE.update(key=key, org=org, events=events, features=features,
+                             feature_dates=pd.to_datetime(features["date"]),
+                             scored=scored, models={})
         return _BASELINE
+
+
+def _period_models(base: dict, cfg: Config, period, cols: list[str]) -> dict | None:
+    """score_anomaly()'s per-month training state for `period`, fitted once
+    from the cached baseline and reused by every click. Training only ever
+    sees days before the month starts, so injected live-day rows can never
+    change it - caching it gives the exact same model the full run fits."""
+    from engine.detect.anomaly import _group_labels
+
+    key = (str(period), tuple(cols))
+    with _BASELINE_LOCK:
+        if key not in base["models"]:
+            scored = base["scored"]
+            month_start = period.start_time
+            pool = scored[(scored["date"] >= month_start - pd.Timedelta(days=90))
+                          & (scored["date"] < month_start)]
+            entry = None
+            if not pool.empty:
+                cohort_n = pool.groupby("cohort_key", observed=True)["user_id"].nunique()
+                dept_n = pool.groupby("department", observed=True)["user_id"].nunique()
+                entry = {"cohort_n": cohort_n, "dept_n": dept_n, "pool": pool,
+                         "labels": _group_labels(pool, cohort_n, dept_n,
+                                                 cfg.anomaly["min_cohort_size"]),
+                         "groups": {}}
+            base["models"][key] = entry
+        return base["models"][key]
+
+
+def _score_live_rows(frame: "pd.DataFrame", base: dict, cfg: Config) -> "pd.DataFrame":
+    """score_anomaly() for just these rows, using cached per-month models."""
+    import numpy as np
+    from sklearn.ensemble import IsolationForest
+
+    from engine.detect.anomaly import (
+        _feature_matrix_columns, _group_labels, _percentile_of_abnormality, _rank_transform,
+    )
+
+    out = frame.copy()
+    out["anomaly_percentile"] = np.nan
+    if out.empty:
+        return out
+    a = cfg.anomaly
+    cols = [c for c in _feature_matrix_columns(cfg) if c in out.columns]
+    periods = out["date"].dt.to_period("M")
+    for period in sorted(periods.unique()):
+        m = _period_models(base, cfg, period, cols)
+        if m is None:
+            continue
+        sub = out[periods == period]
+        labels = _group_labels(sub, m["cohort_n"], m["dept_n"], a["min_cohort_size"])
+        for group_key in sorted(set(labels)):
+            with _BASELINE_LOCK:
+                if group_key not in m["groups"]:
+                    tr = m["pool"].loc[m["labels"] == group_key]
+                    fit = None
+                    if len(tr) >= a["min_training_rows"]:
+                        x_raw = tr[cols].fillna(0.0).to_numpy(dtype=float)
+                        x_train, _ = _rank_transform(x_raw, x_raw[:0])
+                        model = IsolationForest(
+                            n_estimators=a["n_estimators"],
+                            max_samples=min(a["max_samples"], len(x_train)),
+                            contamination=a["contamination"],
+                            random_state=a["random_state"],
+                        ).fit(x_train)
+                        fit = (x_raw, model, model.score_samples(x_train))
+                    m["groups"][group_key] = fit
+                fit = m["groups"][group_key]
+            if fit is None:
+                continue
+            x_raw, model, train_scores = fit
+            idx = sub.index[labels == group_key]
+            _, x_score = _rank_transform(
+                x_raw, out.loc[idx, cols].fillna(0.0).to_numpy(dtype=float))
+            out.loc[idx, "anomaly_percentile"] = _percentile_of_abnormality(
+                train_scores, model.score_samples(x_score))
+    return out
 
 
 def warm_up() -> None:
     """Build the baseline cache ahead of the first click (server startup)."""
-    _baseline_cache(load_config())
+    cfg = load_config()
+    base = _baseline_cache(cfg)
+    # Fit the live month's anomaly models now too, by scoring that month's
+    # baseline rows (result discarded).
+    scored = base["scored"]
+    _score_live_rows(scored[scored["date"].dt.to_period("M")
+                            == pd.Timestamp(LIVE_START).to_period("M")], base, cfg)
 
 
 def rescore(cfg: Config | None = None, user_id: str = DEMO_USER_ID) -> Pipeline:
@@ -479,7 +571,6 @@ def rescore(cfg: Config | None = None, user_id: str = DEMO_USER_ID) -> Pipeline:
 
     from engine.correlate.graph import build_graph
     from engine.correlate.incident import build_incidents, link_campaigns
-    from engine.detect.anomaly import score_anomaly
     from engine.detect.rules import detect_signals
     from engine.features.baseline import add_baselines
     from engine.features.extract import build_features
@@ -500,17 +591,28 @@ def rescore(cfg: Config | None = None, user_id: str = DEMO_USER_ID) -> Pipeline:
     user_events = _combine_events([base_ev[is_u], injected])
     p.events = _combine_events([base_ev[~is_u], user_events])
 
+    # Only this employee's days from LIVE_START on can differ from the cached
+    # full-population run. Self baselines are per-user (so the user's whole
+    # history goes in), peer baselines are per-date (so everyone's live-day
+    # rows go in), and the anomaly model for a month trains only on earlier
+    # days (cached). Everything before LIVE_START comes from the cache.
+    live = pd.Timestamp(LIVE_START)
     bf = base["features"]
-    feats = pd.concat([bf[bf["user_id"] != user_id], build_features(user_events, p.org, cfg)],
+    others_live = bf[(bf["user_id"] != user_id) & (base["feature_dates"] >= live)]
+    feats = pd.concat([others_live, build_features(user_events, p.org, cfg)],
                       ignore_index=True)
     # The one cross-user column build_features computes: recompute it over
     # the combined frame so it matches a single full-population call.
     feats["peer_cohort_size"] = (
         feats.groupby(["cohort_key", "date"], observed=True)["user_id"].transform("nunique"))
     feats = add_baselines(feats, cfg)
-    p.features = score_anomaly(feats, cfg)
-
-    user_feats = p.features[p.features["user_id"] == user_id]
+    user_live = feats[(feats["user_id"] == user_id) & (feats["date"] >= live)]
+    scored = base["scored"]
+    user_past = scored[(scored["user_id"] == user_id) & (scored["date"] < live)]
+    user_feats = pd.concat([user_past, _score_live_rows(user_live, base, cfg)],
+                           ignore_index=True)
+    # Downstream (rules, narratives, persistence) only reads this employee.
+    p.features = user_feats
     p.signals_by_day = detect_signals(user_feats, p.events, cfg)
     p.graph = build_graph(p.events, p.signals_by_day, cfg)
 
@@ -534,12 +636,8 @@ def rescore(cfg: Config | None = None, user_id: str = DEMO_USER_ID) -> Pipeline:
 def _wipe_demo_rows(db: Session, user_id: str, keep_event_ids: set[str]) -> set[str]:
     """Delete only this demo user's previously-persisted rows, in FK-safe
     order - never touches any other user's data, unlike load_pipeline.py's
-    full-corpus _wipe(). Every call to persist_demo_result() re-persists
-    user_id's ENTIRE history (all ~9 weeks of baseline plus whatever has
-    been injected), not only the newest day - so this must be a full wipe of
-    that user's rows, not date-scoped, or the second injection in a demo
-    session would hit a primary-key violation re-inserting the same
-    Event/UserDayFeature/UserDayScore rows from the first call.
+    full-corpus _wipe(). Scoped to LIVE_START onwards, matching what
+    persist_demo_result() re-inserts (plus campaigns, rebuilt whole).
 
     Note: build_incidents() assigns an incident's `user_id` to whichever
     participant has the most events in that connected component (docs/04
@@ -548,8 +646,14 @@ def _wipe_demo_rows(db: Session, user_id: str, keep_event_ids: set[str]) -> set[
     filter is correct in practice; it is not a hard guarantee against every
     conceivable component shape.
     """
+    # Only the live window (LIVE_START on) is rewritten: everything before
+    # it is byte-identical on every run, so re-saving the ~9-week history
+    # (dozens of incidents, thousands of rows) per click was pure waste.
+    live_date = LIVE_START.date()
     incident_ids = [
-        r[0] for r in db.query(Incident.incident_id).filter(Incident.user_id == user_id).all()
+        iid for iid, start in db.query(Incident.incident_id, Incident.window_start)
+        .filter(Incident.user_id == user_id).all()
+        if start.replace(tzinfo=None) >= LIVE_START
     ]
     if incident_ids:
         # Two features landed after this function was first written (the
@@ -575,11 +679,18 @@ def _wipe_demo_rows(db: Session, user_id: str, keep_event_ids: set[str]) -> set[
         db.execute(delete(Narrative).where(Narrative.incident_id.in_(incident_ids)))
         db.execute(delete(IncidentEdge).where(IncidentEdge.incident_id.in_(incident_ids)))
         db.execute(delete(IncidentEvent).where(IncidentEvent.incident_id.in_(incident_ids)))
-        db.execute(delete(Incident).where(Incident.user_id == user_id))
-    db.execute(delete(SignalRow).where(SignalRow.user_id == user_id))
+        db.execute(delete(Incident).where(Incident.incident_id.in_(incident_ids)))
+    # A live incident can join a campaign with older ones, so campaigns are
+    # rebuilt whole: detach the kept incidents, drop, re-insert, re-attach.
+    db.execute(Incident.__table__.update().where(Incident.user_id == user_id)
+               .values(campaign_id=None))
     db.execute(delete(Campaign).where(Campaign.user_id == user_id))
-    db.execute(delete(UserDayScore).where(UserDayScore.user_id == user_id))
-    db.execute(delete(UserDayFeature).where(UserDayFeature.user_id == user_id))
+    db.execute(delete(SignalRow).where(SignalRow.user_id == user_id,
+                                       SignalRow.event_date >= live_date))
+    db.execute(delete(UserDayScore).where(UserDayScore.user_id == user_id,
+                                          UserDayScore.event_date >= live_date))
+    db.execute(delete(UserDayFeature).where(UserDayFeature.user_id == user_id,
+                                            UserDayFeature.event_date >= live_date))
     # Rescore path: events are content-addressed, so the ~9-week baseline's
     # rows are byte-identical on every call. Deleting and re-inserting all of
     # them each time was most of the persist cost; only drop rows that are no
@@ -613,8 +724,12 @@ def persist_demo_result(db: Session, pipeline: Pipeline, cfg: Config,
     demo_events = pipeline.events[pipeline.events["user_id"] == user_id]
     already_stored = _wipe_demo_rows(db, user_id, set(demo_events["event_id"]))
     new_events = demo_events[~demo_events["event_id"].isin(already_stored)]
-    demo_features = pipeline.features[pipeline.features["user_id"] == user_id]
+    feats = pipeline.features
+    demo_features = feats[(feats["user_id"] == user_id)
+                          & (pd.to_datetime(feats["date"]) >= pd.Timestamp(LIVE_START))]
     demo_incidents_only = [i for i in pipeline.incidents if i.user_id == user_id]
+    live_incidents = [i for i in demo_incidents_only
+                      if i.window_start.to_pydatetime().replace(tzinfo=None) >= LIVE_START]
 
     # users/org for every user (cheap, and other demo-cohort users need to
     # exist for FK integrity on shared_pc/shared_file cross-user edges).
@@ -639,13 +754,46 @@ def persist_demo_result(db: Session, pipeline: Pipeline, cfg: Config,
 
     demo_campaigns = [c for c in pipeline.campaigns if c.user_id == user_id]
     demo_signals_by_day = {k: v for k, v in pipeline.signals_by_day.items() if k[0] == user_id}
-    view = _DemoPipelineView(demo_features, demo_incidents_only, demo_campaigns,
+    view = _DemoPipelineView(demo_features, live_incidents, demo_campaigns,
                              pipeline.graph, demo_signals_by_day, pipeline.feature_row)
 
     _persist_user_day_scores(db, view, cfg, cfg.version)
     _persist_incidents(db, view, cfg.version, cfg)
 
+    # Re-attach the kept (pre-live) incidents to their campaigns.
+    live_ids = {i.incident_id for i in live_incidents}
+    for inc in demo_incidents_only:
+        if inc.incident_id not in live_ids and inc.campaign_id:
+            db.execute(Incident.__table__.update()
+                       .where(Incident.incident_id == inc.incident_id)
+                       .values(campaign_id=inc.campaign_id))
+    _fix_risk_ewma(db, cfg, user_id)
+    db.commit()
     return demo_incidents_only
+
+
+def _fix_risk_ewma(db: Session, cfg: Config, user_id: str) -> None:
+    """_persist_user_day_scores seeded the trailing risk from the live rows
+    alone; carry it on from the stored history instead, as a full load would."""
+    half_life = cfg.detection.get("risk_decay", {}).get("half_life_days")
+    if not half_life:
+        return
+    rows = db.execute(select(UserDayScore.event_date, UserDayScore.risk)
+                      .where(UserDayScore.user_id == user_id)
+                      .order_by(UserDayScore.event_date)).all()
+    ewma = prev = None
+    live_date = LIVE_START.date()
+    for date, risk in rows:
+        if ewma is None:
+            ewma = risk
+        else:
+            decay = 0.5 ** ((date - prev).days / float(half_life))
+            ewma = decay * ewma + (1 - decay) * risk
+        if date >= live_date:
+            db.execute(UserDayScore.__table__.update()
+                       .where(UserDayScore.user_id == user_id, UserDayScore.event_date == date)
+                       .values(risk_ewma=ewma))
+        prev = date
 
 
 def inject_and_rescore(action_names: list[str] | None, use_full_scenario: bool,
