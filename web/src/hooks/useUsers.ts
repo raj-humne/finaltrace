@@ -1,6 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 
+// Same cadence as the incident queue: live activity shows up without a reload.
+const LIVE_REFRESH_MS = 4_000;
+
 export function useUsers(params: { q?: string; department?: string; role?: string; sort?: string; limit?: number } = {}) {
   return useQuery({
     queryKey: ["users", params],
@@ -9,6 +12,8 @@ export function useUsers(params: { q?: string; department?: string; role?: strin
       if (error) throw error;
       return data;
     },
+    refetchInterval: LIVE_REFRESH_MS,
+    refetchIntervalInBackground: true,
   });
 }
 
@@ -21,6 +26,8 @@ export function useUser(userId: string | undefined) {
       return data;
     },
     enabled: !!userId,
+    refetchInterval: LIVE_REFRESH_MS,
+    refetchIntervalInBackground: true,
   });
 }
 
@@ -35,6 +42,8 @@ export function useUserRisk(userId: string | undefined, dateFrom?: string, dateT
       return data;
     },
     enabled: !!userId,
+    refetchInterval: LIVE_REFRESH_MS,
+    refetchIntervalInBackground: true,
   });
 }
 
@@ -49,5 +58,7 @@ export function useUserTimeline(userId: string | undefined, date: string | undef
       return data;
     },
     enabled: !!userId && !!date,
+    refetchInterval: LIVE_REFRESH_MS,
+    refetchIntervalInBackground: true,
   });
 }

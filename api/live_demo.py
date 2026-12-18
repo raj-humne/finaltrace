@@ -423,6 +423,13 @@ def reset_demo_events(db: Session, cfg: Config | None = None) -> None:
         shutil.rmtree(INJECTED_DIR, ignore_errors=True)
     for u in attacked:
         persist_demo_result(db, rescore(cfg, u), cfg, u)
+    for u in attacked:
+        _LIVE_INCIDENTS.pop(u, None)
+
+
+# Each rescored employee's live-window incidents (engine objects); the employee
+# workspace page reads the current verdict from here without rescoring.
+_LIVE_INCIDENTS: dict[str, list] = {}
 
 
 _CATEGORY_COLS = ("source", "action", "pc_id", "user_id", "a_domain", "a_category", "a_extension")
@@ -630,6 +637,8 @@ def rescore(cfg: Config | None = None, user_id: str = DEMO_USER_ID) -> Pipeline:
     p.campaigns = link_campaigns(p.incidents, cfg)
     for inc in p.incidents:
         inc.triage_lane = route(inc.risk, inc.confidence, cfg).lane
+    _LIVE_INCIDENTS[user_id] = [
+        i for i in p.incidents if i.window_start.to_pydatetime().replace(tzinfo=None) >= LIVE_START]
     return p
 
 

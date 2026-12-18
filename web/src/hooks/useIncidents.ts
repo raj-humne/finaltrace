@@ -26,6 +26,7 @@ export function useIncidents(filters: IncidentQueueFilters = {}) {
     // Live demo: an incident injected from the attack console must appear on
     // the projected queue without anyone touching the dashboard.
     refetchInterval: LIVE_REFRESH_MS,
+    refetchIntervalInBackground: true, // keep updating when this tab is not the one in front
   });
 }
 
@@ -39,6 +40,7 @@ export function useIncident(incidentId: string | undefined) {
     },
     enabled: !!incidentId,
     refetchInterval: LIVE_REFRESH_MS,
+    refetchIntervalInBackground: true, // keep updating when this tab is not the one in front
   });
 }
 
@@ -52,5 +54,6 @@ export function useIncidentGraph(incidentId: string | undefined) {
     },
     enabled: !!incidentId,
     refetchInterval: LIVE_REFRESH_MS,
+    refetchIntervalInBackground: true, // keep updating when this tab is not the one in front
   });
 }

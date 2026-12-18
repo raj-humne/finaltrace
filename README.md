@@ -26,6 +26,8 @@ A hybrid rule + anomaly detection engine that ingests five streams of enterprise
 
 ## Document map
 
+Start with [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md): the end-to-end description with the full tech stack.
+
 | Doc | What's in it |
 |---|---|
 | [`docs/01-PRD.md`](docs/01-PRD.md) | Problem, users, personas, scope, requirements, success metrics, risks |
@@ -39,6 +41,7 @@ A hybrid rule + anomaly detection engine that ingests five streams of enterprise
 | [`docs/09-DELIVERY-PLAN.md`](docs/09-DELIVERY-PLAN.md) | Build order, hackathon timeline, demo script, judge Q&A prep |
 | [`docs/10-LIVE-DEMO.md`](docs/10-LIVE-DEMO.md) | Two-laptop live-injection demo mechanism |
 | [`docs/11-MITIGATION.md`](docs/11-MITIGATION.md) | Automated threat mitigation pipeline: config, webhook, mock remediation, audit trail |
+| [`docs/12-ANALYST-FEEDBACK.md`](docs/12-ANALYST-FEEDBACK.md) | Analyst false-positive feedback loop |
 
 ### Architecture decision records
 

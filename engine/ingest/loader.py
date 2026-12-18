@@ -10,6 +10,7 @@ path cannot diverge.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -261,8 +262,7 @@ class CertAdapter:
             path = raw_dir / filename
             if not path.exists():
                 continue
-            for chunk in pd.read_csv(path, chunksize=chunk_size, dtype=str,
-                                     keep_default_na=False):
+            for chunk in _read_chunks(path, chunk_size):
                 frame = self.transform(chunk, source, report)
                 if not frame.empty:
                     report.rows_accepted += len(frame)
@@ -330,6 +330,34 @@ def load_events(raw_dir: Path, cfg: Config) -> tuple[pd.DataFrame, IngestReport]
             df[col] = df[col].astype("category")
 
     return df, report
+
+
+_OVERFLOW_COLS = 64
+
+
+def _read_chunks(path: Path, chunk_size: int) -> Iterator[pd.DataFrame]:
+    """Chunked CSV read that tolerates unquoted commas in the LAST column.
+
+    CERT's free-text `content` column is the last field of http/email/file,
+    and some exports of r4.2 write it unquoted, so a keyword list containing
+    a comma splits into extra fields (5,193 of 7.7M http rows in the 169-user
+    r4.2 subset). The C parser would abort the whole load on the first such
+    row; instead the overflow fields are read into spare columns and joined
+    back into the last real column with the commas they came from."""
+    with path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+        header = next(csv.reader(fh))
+    spare = [f"__overflow_{i}" for i in range(_OVERFLOW_COLS)]
+    reader = pd.read_csv(path, chunksize=chunk_size, dtype=str, keep_default_na=False,
+                         header=None, skiprows=1, names=header + spare)
+    last = header[-1]
+    for chunk in reader:
+        extra = chunk[spare]
+        has_extra = extra.ne("").any(axis=1)
+        if has_extra.any():
+            rows = chunk.loc[has_extra, [last] + spare]
+            chunk.loc[has_extra, last] = rows.apply(
+                lambda r: ",".join(v for v in r if v != ""), axis=1)
+        yield chunk.drop(columns=spare)
 
 
 def load_org(raw_dir: Path) -> pd.DataFrame:

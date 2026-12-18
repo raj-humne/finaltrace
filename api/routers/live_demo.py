@@ -27,6 +27,12 @@ router = APIRouter(prefix="/live-demo", tags=["live-demo"])
 _auth_router = APIRouter(dependencies=[Depends(get_current_account)])
 
 
+@router.get("/laptop", response_class=HTMLResponse, include_in_schema=False)
+def laptop() -> HTMLResponse:
+    from api.live_demo_laptop import LAPTOP_HTML
+    return HTMLResponse(LAPTOP_HTML, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/console", response_class=HTMLResponse, include_in_schema=False)
 def console() -> HTMLResponse:
     # no-store: the page is edited between demos; a cached copy would show the old console.
@@ -59,6 +65,47 @@ def inject(payload: LiveDemoInjectRequest, db: Session = Depends(get_db)) -> Liv
     except UnknownDemoAction as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return LiveDemoInjectResponse(**result)
+
+
+@_auth_router.post("/endpoint-events")
+def endpoint_events(payload: dict, db: Session = Depends(get_db),
+                    account=Depends(get_current_account)) -> dict:
+    """Real events from a laptop agent (agent/endpoint_agent.py): USB plugged /
+    removed and files copied to it. Scored by the same engine as the demo attacks."""
+    from api.live_demo_endpoint import BadEndpointEvent, ingest
+    try:
+        return ingest(list(payload.get("events") or []),
+                      str(payload.get("user_id") or DEMO_USER_ID),
+                      str(payload.get("pc_role") or "foreign"), db, account=account.username)
+    except (BadEndpointEvent, UnknownDemoAction) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@_auth_router.get("/endpoint-status")
+def endpoint_status(user_id: str = DEMO_USER_ID) -> dict:
+    """Employee-page data: the agent's reported activity and the live verdict."""
+    from api.live_demo_endpoint import status
+    try:
+        return status(user_id)
+    except UnknownDemoAction as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@_auth_router.get("/endpoint-sources")
+def endpoint_sources(user_id: str = DEMO_USER_ID) -> dict:
+    """Which accounts reported live endpoint activity for an employee."""
+    from api.live_demo_endpoint import sources
+    try:
+        return sources(user_id)
+    except UnknownDemoAction as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@_auth_router.get("/endpoint-devices")
+def endpoint_devices() -> dict:
+    """USB devices connected to this machine right now (for the employee portal's Share menu)."""
+    from api.live_demo_endpoint import connected_devices
+    return {"devices": connected_devices()}
 
 
 @_auth_router.post("/reset", status_code=204)

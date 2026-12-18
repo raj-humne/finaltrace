@@ -5,7 +5,8 @@ import { SOURCE_SHAPES, SOURCE_LABELS, SOURCE_ORDER, EMBER_STEPS, emberForRisk, 
 import { cn, parseApiTimestamp } from "@/lib/utils";
 import type { components } from "@/lib/api/types.gen";
 
-type NodeDatum = components["schemas"]["GraphNodeOut"];
+type NodeDatum = components["schemas"]["GraphNodeOut"] & { count?: number; memberIds?: string[]; lastTs?: string };
+type RawNode = components["schemas"]["GraphNodeOut"];
 type LinkDatum = components["schemas"]["GraphEdgeOut"];
 type FGNode = NodeObject<NodeDatum>;
 type FGLink = LinkObject<NodeDatum, LinkDatum>;
@@ -71,7 +72,51 @@ function drawShape(ctx: CanvasRenderingContext2D, shape: string, x: number, y: n
   }
 }
 
-export function CorrelationGraph({ nodes, edges, selectedId, onSelect, overDense }: CorrelationGraphProps) {
+// Events of the same kind that follow each other closely are one step to a
+// human ("45 files copied"), not 45 dots. Grouping is display-only: the engine's
+// scores, signals and the evidence list below still use every real event.
+const BURST_GAP_MS = 10 * 60 * 1000;
+
+function groupBursts(rawNodes: RawNode[], rawEdges: LinkDatum[]) {
+  const sorted = [...rawNodes].sort((a, b) => parseApiTimestamp(a.ts).getTime() - parseApiTimestamp(b.ts).getTime());
+  const open = new Map<string, NodeDatum>(); // group key -> its current burst
+  const out: NodeDatum[] = [];
+  const toCluster = new Map<string, string>();
+  for (const n of sorted) {
+    const key = `${n.source}|${n.action}|${n.stage}|${n.pc_id ?? ""}`;
+    const cur = open.get(key);
+    const t = parseApiTimestamp(n.ts).getTime();
+    if (cur && t - parseApiTimestamp(cur.lastTs ?? cur.ts).getTime() <= BURST_GAP_MS) {
+      cur.count = (cur.count ?? 1) + 1;
+      cur.memberIds!.push(n.id);
+      cur.has_signal = cur.has_signal || n.has_signal;
+      cur.risk_contribution = Math.max(cur.risk_contribution, n.risk_contribution);
+      cur.lastTs = n.ts;
+      toCluster.set(n.id, cur.id);
+    } else {
+      const c: NodeDatum = { ...n, count: 1, memberIds: [n.id], lastTs: n.ts };
+      open.set(key, c);
+      out.push(c);
+      toCluster.set(n.id, c.id);
+    }
+  }
+  const seen = new Set<string>();
+  const edges: LinkDatum[] = [];
+  for (const e of rawEdges) {
+    const a = toCluster.get(e.source!) ?? e.source!;
+    const b = toCluster.get(e.target!) ?? e.target!;
+    if (a === b) continue;
+    const k = `${a}>${b}>${e.type}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    edges.push({ ...e, source: a, target: b });
+  }
+  return { nodes: out, edges, toCluster };
+}
+
+export function CorrelationGraph({ nodes: rawNodes, edges: rawEdges, selectedId: rawSelectedId, onSelect, overDense }: CorrelationGraphProps) {
+  const { nodes, edges, toCluster } = useMemo(() => groupBursts(rawNodes, rawEdges), [rawNodes, rawEdges]);
+  const selectedId = rawSelectedId ? (toCluster.get(rawSelectedId) ?? rawSelectedId) : null;
   const [layout, setLayout] = useState<"temporal" | "force">("temporal");
   const [hoverId, setHoverId] = useState<string | null>(null);
   const fgRef = useRef<ForceGraphMethods<NodeDatum, LinkDatum> | undefined>(undefined);
@@ -151,29 +196,38 @@ export function CorrelationGraph({ nodes, edges, selectedId, onSelect, overDense
   const pinTemporalPositions = useCallback(() => {
     const w = size.width || 800;
     const h = size.height || 320;
-    graphData.nodes.forEach((n) => {
-      const t = n.ts ? parseApiTimestamp(n.ts).getTime() : 0;
-      n.fx = 24 + ((t - tMin) / tSpan) * Math.max(1, w - 48);
-      n.fy = Math.min(h - 24, 32 + (n.stage ?? 0) * 22);
+    const ordered = [...graphData.nodes].sort(
+      (a, b) => parseApiTimestamp(a.ts as string).getTime() - parseApiTimestamp(b.ts as string).getTime(),
+    );
+    const n = ordered.length;
+    const padX = 70;
+    const rowGap = Math.max(26, (h - 70) / 5);
+    // A readable story has few steps: space them evenly left to right in time
+    // order (a 10-minute incident and a 2-second burst otherwise squash into
+    // one corner). Large incidents keep true time spacing so density still shows.
+    const even = n <= 14;
+    ordered.forEach((node, i) => {
+      const t = node.ts ? parseApiTimestamp(node.ts).getTime() : 0;
+      node.fx = even
+        ? padX + (n === 1 ? (w - 2 * padX) / 2 : (i * (w - 2 * padX)) / (n - 1))
+        : 24 + ((t - tMin) / tSpan) * Math.max(1, w - 48);
+      node.fy = 30 + Math.min(5, node.stage ?? 0) * rowGap;
     });
-    // A tight burst (e.g. 45 file events inside one 5-minute window, out of
-    // a 30-minute incident) maps to only a few pixels of a fixed time axis
-    // - a solid bar of overlapping dots, not 45 readable points. Nodes on
-    // the same stage row are pinned in exact time order already; this only
-    // nudges any that land within collision distance of the previous one
-    // rightward, a standard beeswarm declutter that never reorders points.
-    const MIN_GAP = 8;
-    const rows = new Map<number, FGNode[]>();
-    for (const n of graphData.nodes) {
-      const row = rows.get(n.fy!) ?? [];
-      row.push(n);
-      rows.set(n.fy!, row);
-    }
-    for (const row of rows.values()) {
-      row.sort((a, b) => a.fx! - b.fx!);
-      for (let i = 1; i < row.length; i++) {
-        const minX = row[i - 1].fx! + MIN_GAP;
-        if (row[i].fx! < minX) row[i].fx = minX;
+    if (!even) {
+      // Beeswarm declutter for big incidents: never reorders points on a row.
+      const MIN_GAP = 8;
+      const rows = new Map<number, FGNode[]>();
+      for (const node of graphData.nodes) {
+        const row = rows.get(node.fy!) ?? [];
+        row.push(node);
+        rows.set(node.fy!, row);
+      }
+      for (const row of rows.values()) {
+        row.sort((a, b) => a.fx! - b.fx!);
+        for (let i = 1; i < row.length; i++) {
+          const minX = row[i - 1].fx! + MIN_GAP;
+          if (row[i].fx! < minX) row[i].fx = minX;
+        }
       }
     }
   }, [graphData, tMin, tSpan, size.width, size.height]);
@@ -240,7 +294,7 @@ export function CorrelationGraph({ nodes, edges, selectedId, onSelect, overDense
 
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-sm text-(--color-ink-secondary)">Dots = real events · lines = why they're linked. Hover for details.</p>
+      <p className="text-sm text-(--color-ink-secondary)">Each dot is a step. A number inside means that many similar events happened close together. Lines show what happened next. Hover for details.</p>
       <div className="flex items-center justify-between">
         <div className="flex gap-1 text-xs">
           <button
@@ -257,7 +311,7 @@ export function CorrelationGraph({ nodes, edges, selectedId, onSelect, overDense
           </button>
         </div>
         <span className="text-xs text-(--color-ink-muted)">
-          {nodes.length} events · {meaningfulEdges.length} correlations shown
+          {rawNodes.length} events{nodes.length < rawNodes.length ? ` grouped into ${nodes.length} steps` : ""} · {meaningfulEdges.length} links shown
           {overDense ? " · over-dense (correlation bonus suppressed)" : ""}
         </span>
       </div>
@@ -270,6 +324,8 @@ export function CorrelationGraph({ nodes, edges, selectedId, onSelect, overDense
           graphData={graphData}
           nodeId="id"
           cooldownTicks={layout === "temporal" ? 0 : 150}
+          minZoom={0.4}
+          maxZoom={2.5}
           onEngineStop={() => {
             if (layout === "force") fgRef.current?.zoomToFit(300, 24);
           }}
@@ -307,14 +363,17 @@ export function CorrelationGraph({ nodes, edges, selectedId, onSelect, overDense
             ctx.fillStyle = l.type === "stage_advance" ? "rgba(178, 100, 15, 0.95)" : "rgba(70,80,85,0.95)";
             ctx.fillText(label, (a.x + b.x) / 2, (a.y + b.y) / 2 - 3);
           }}
-          nodeLabel={(n: FGNode) => `${SOURCE_LABELS[(n.source as EventSource) ?? "file"]} · ${n.action ?? ""}${n.has_signal ? " · flagged signal" : ""}`}
+          nodeLabel={(n: FGNode) =>
+            `${n.count && n.count > 1 ? `${n.count} events · ` : ""}${SOURCE_LABELS[(n.source as EventSource) ?? "file"]} · ${n.action ?? ""}${n.has_signal ? " · flagged signal" : ""}`
+          }
           onNodeClick={(n: FGNode) => {
             const id = n.id != null ? String(n.id) : null;
             onSelect(id === selectedId ? null : id);
           }}
           onNodeHover={(n: FGNode | null) => setHoverId(n?.id != null ? String(n.id) : null)}
           nodeCanvasObject={(node: FGNode, ctx: CanvasRenderingContext2D) => {
-            const r = node.has_signal ? 6 : 3.5;
+            const count = node.count ?? 1;
+            const r = (node.has_signal ? 6 : 3.5) + (count > 1 ? Math.min(9, 2.2 * Math.sqrt(count)) : 0);
             const shape = SOURCE_SHAPES[(node.source as EventSource) ?? "file"];
             const fill = node.has_signal ? emberForRisk((node.risk_contribution ?? 0) * 5) : "rgba(120,130,135,0.5)";
             const id = node.id != null ? String(node.id) : "";
@@ -327,6 +386,28 @@ export function CorrelationGraph({ nodes, edges, selectedId, onSelect, overDense
             ctx.lineWidth = isActive ? 2 : 1;
             ctx.strokeStyle = isActive ? "#0B0F10" : "rgba(11,15,16,0.4)";
             ctx.stroke();
+            if (count > 1) {
+              ctx.font = "bold 9px var(--font-interface, sans-serif)";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillStyle = "#0B0F10";
+              ctx.fillText(String(count), node.x ?? 0, node.y ?? 0);
+            }
+            if (nodes.length <= 14 && (layout === "temporal" || isActive)) {
+              // Few steps: say what each one is. In the force layout nodes sit close together,
+              // so only the hovered/selected one is labelled; labelling all would overlap.
+              const ink = containerRef.current ? getComputedStyle(containerRef.current).color : "#ccc";
+              const when = node.ts ? parseApiTimestamp(node.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+              const what = `${count > 1 ? `${count} × ` : ""}${SOURCE_LABELS[(node.source as EventSource) ?? "file"]} ${node.action ?? ""}`.trim();
+              ctx.font = "11px var(--font-interface, sans-serif)";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "top";
+              ctx.fillStyle = ink;
+              ctx.fillText(what, node.x ?? 0, (node.y ?? 0) + r + 4);
+              ctx.font = "10px var(--font-interface, sans-serif)";
+              ctx.globalAlpha = 0.6;
+              ctx.fillText(when, node.x ?? 0, (node.y ?? 0) + r + 18);
+            }
             ctx.globalAlpha = 1;
           }}
           />

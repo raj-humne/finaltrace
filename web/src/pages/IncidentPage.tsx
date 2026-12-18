@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useIncident, useIncidentGraph } from "@/hooks/useIncidents";
 import { useCampaign } from "@/hooks/useCampaign";
+import { useLiveSource } from "@/hooks/useLiveSource";
 import { ChainSpine } from "@/components/shared/ChainSpine";
 import { ScoreMeter } from "@/components/shared/ScoreMeter";
 import { LaneChip } from "@/components/shared/LaneChip";
@@ -24,6 +25,7 @@ export function IncidentPage() {
   const { data: incident, isLoading, isError } = useIncident(incidentId);
   const { data: graph } = useIncidentGraph(incidentId);
   const { data: campaign } = useCampaign(incident?.campaign?.campaign_id);
+  const { data: liveSources } = useLiveSource(incident?.user?.user_id);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const startedAt = useRef(Date.now()).current;
   usePageTitle(incident?.narrative?.headline ?? incidentId);
@@ -118,6 +120,20 @@ export function IncidentPage() {
           </div>
         </div>
       </div>
+
+      {liveSources && liveSources.length > 0 && (
+        <div role="note" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-(--color-accent) bg-white/[0.04] px-4 py-3 text-sm">
+          <span className="rounded-md bg-(--color-accent) px-2 py-0.5 text-xs font-semibold text-black">LIVE</span>
+          <span>
+            Live activity reported by account{" "}
+            <strong className="font-mono-tab">{liveSources.map((s) => s.account).join(", ")}</strong>
+            {" "}from the employee workspace: {liveSources.reduce((n, s) => n + s.events, 0)} events,{" "}
+            {liveSources.reduce((n, s) => n + s.files, 0)} files
+            {liveSources[0].devices.length ? <> to <strong>{liveSources[0].devices.join(", ")}</strong></> : null}
+            , last at {liveSources[0].last_ts}.
+          </span>
+        </div>
+      )}
 
       {/* One continuous document frame, hairline-divided — not a stack of
           identical cards. Only the correlation graph and evidence list get

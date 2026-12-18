@@ -189,3 +189,31 @@ Everything above also works with both processes on **one** laptop
 removed. If the venue's network is unworkable, fall back to a single-laptop
 run and narrate "Laptop A" as a second terminal window instead of a second
 physical device. The engine result is exactly the same either way.
+
+## Real endpoint agent (USB)
+
+`agent/endpoint_agent.py` reports REAL USB activity from a laptop. It detects
+removable drives being plugged in or removed and files appearing on them, and
+posts them to `POST /api/v1/live-demo/endpoint-events`. The backend writes the
+same `device` / `file` rows the demo macros write and rescores through the
+normal fast path, so the dashboard shows real activity.
+
+```
+set SENTINEL_AGENT_USER=<account>          # credentials come from the environment,
+set SENTINEL_AGENT_PASSWORD=<password>     # never from code
+python -m agent.endpoint_agent --user AA0000
+python -m agent.endpoint_agent --dry-run   # print events, send nothing
+```
+
+- Sends event kind, timestamp and file names only. Never file contents.
+  `--redact-names` sends a hash plus the extension.
+- Files already on a stick at plug-in are not counted as copies; a copy burst is
+  sent as one event after it goes quiet (3 s).
+- `--pc-role foreign` (default) treats the laptop as a colleague's PC, which the
+  engine scores higher; `own` treats it as the employee's own PC.
+- Real timestamps are used. A single plug-in alone scores low by design; a
+  large copy burst, off-hours, is what reaches an analyst-review score.
+- Limits: Windows only, one laptop, polling every 2 s; upload and logon events
+  are not detected by this agent. Reset with the console's reset button.
+- Tests: `tests/test_endpoint_agent.py` (watcher logic on simulated drives and
+  the real API path). A physical USB test needs a person to plug one in.
