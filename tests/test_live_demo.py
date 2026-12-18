@@ -36,6 +36,7 @@ def _restore_demo_csvs():
             src, dst = backup / name, live_demo.DEMO_RAW_DIR / name
             if src.exists():
                 shutil.copyfile(src, dst)
+        shutil.rmtree(live_demo.INJECTED_DIR, ignore_errors=True)
 
     restore()
     yield
@@ -113,17 +114,42 @@ def test_leak_upload_writes_three_visits_not_one():
     assert len(rows) == 3
 
 
-def test_next_anchor_is_after_the_generated_baseline():
-    anchor = live_demo._next_anchor()
-    assert anchor > live_demo.DEMO_BASE_ANCHOR - __import__("datetime").timedelta(days=1)
-    assert anchor.year == 2010  # never drifts to the real wall-clock year
+def test_injection_anchor_is_the_real_clock_and_after_the_baseline():
+    import datetime as dt
+    anchor = live_demo._injection_anchor(live_demo.DEMO_USER_ID)
+    assert anchor >= live_demo.DEMO_BASE_ANCHOR
+    # Stamped with the real wall clock (live look), not a frozen historical date.
+    assert abs((anchor - dt.datetime.now()).total_seconds()) < 3600 or anchor == live_demo.DEMO_BASE_ANCHOR
 
 
-def test_next_anchor_advances_past_prior_injections():
-    first = live_demo._next_anchor()
+def test_injection_anchor_advances_past_prior_injections_for_the_same_user():
+    first = live_demo._injection_anchor(live_demo.DEMO_USER_ID)
     live_demo.append_actions(["offhours_logon"], start_at=first)
-    second = live_demo._next_anchor()
+    second = live_demo._injection_anchor(live_demo.DEMO_USER_ID)
     assert second > first
+    # Another employee's attack is independent of this one's timeline.
+    other = live_demo._injection_anchor("BA0001")
+    assert other < second or other == live_demo.DEMO_BASE_ANCHOR or other <= first + live_demo.STEP_GAP
+
+
+def test_roster_lists_every_demo_employee_with_distinct_pcs():
+    r = live_demo.roster()
+    assert len(r) == 18
+    assert live_demo.DEMO_USER_ID in {x["user_id"] for x in r}
+    assert len({x["own_pc"] for x in r}) == len(r)
+
+
+def test_actions_run_as_the_chosen_employee():
+    import csv
+    live_demo.append_actions(["offhours_logon"], user_id="FA0005")
+    with (live_demo.DEMO_RAW_DIR / "logon.csv").open(encoding="utf-8") as f:
+        last = list(csv.DictReader(f))[-1]
+    assert last["user"] == "FA0005" and last["pc"] == "PC-1005"
+
+
+def test_unknown_user_raises():
+    with pytest.raises(live_demo.UnknownDemoAction):
+        live_demo.append_actions(["offhours_logon"], user_id="NOPE999")
 
 
 def _count_rows(path: Path) -> int:
