@@ -8,7 +8,6 @@ category saturation, and the L0 floor at zero evidence.
 """
 from __future__ import annotations
 
-from dataclasses import replace
 
 from hypothesis import given, settings
 from hypothesis import strategies as st

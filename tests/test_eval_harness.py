@@ -6,7 +6,7 @@ full ~14-minute real-CERT pipeline on every change. The one real-corpus
 integration point (`build_day_scores` wired to an actual `Pipeline` run) is
 covered separately by `test_eval_integration_synthetic`, using the synthetic
 generator - synthetic data is a legitimate dev/test fixture per
-PROJECT_CONTEXT.md section 6.2, it is simply never allowed to produce a
+docs/PROJECT_CONTEXT.md section 6.2, it is simply never allowed to produce a
 *reported* number, which `test_real_data_guard` below enforces directly.
 """
 from __future__ import annotations

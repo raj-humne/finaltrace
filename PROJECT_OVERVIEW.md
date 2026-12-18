@@ -6,7 +6,7 @@ HACKINDORE 4.0 (Cybersecurity track, problem statement PS2).
 This file is the one-stop description: what the system is, how it works, every
 major piece and its technology, how to run it, how it was tested, and what it
 does not do. Deeper specs live in `docs/`; the reasoning behind the design is
-in `docs/adr/` and `PROJECT_CONTEXT.md`.
+in `docs/adr/` and `docs/PROJECT_CONTEXT.md`.
 
 ---
 
@@ -53,6 +53,7 @@ code and checked when the config loads.
 | API | `api/` | FastAPI service: auth, incidents, users, rules, eval, mitigation, live demo. |
 | Dashboard | `web/` | React + TypeScript analyst UI. |
 | Endpoint agent | `agent/` | Optional Windows USB watcher that reports real activity. |
+| Scripts | `scripts/` | Local run helpers (`run-local.ps1`, `run-local.bat`). |
 | Config | `config/` | YAML: rules, triage, correlation, features, domains. No code change to tune. |
 | Data | `data/` | CERT r4.2 (not in git), demo corpus, artifacts, SQLite demo DB. |
 | Tools | `tools/` | Synthetic generator, dataset reducer, live inject script, real-CERT runner. |
@@ -93,10 +94,10 @@ Rule: `engine/` imports nothing from `api/`.
 | Lists | `@tanstack/react-virtual` |
 | Motion | GSAP, Locomotive Scroll |
 | Lint | oxlint |
-| Dev proxy | Express (`web/server/`) |
+| Dev proxy | Vite `server.proxy` to the API on :8000 |
 
 ### Operations
-`run-local.ps1` / `run-local.bat` (local), `render.yaml` (Render deploy with
+`scripts/run-local.ps1` / `scripts/run-local.bat` (local), `render.yaml` (Render deploy with
 `api.bootstrap`), Alembic migrations, env-var configuration (section 12).
 
 ---
@@ -288,7 +289,7 @@ recent changes the live-demo and endpoint-agent suites were re-run (32 passed).
 
 Local (Windows):
 ```powershell
-./run-local.ps1          # API on :8000 (docs at /docs), dashboard on :5173
+./scripts/run-local.ps1  # API on :8000 (docs at /docs), dashboard on :5173
 ```
 Create the first account (no default credentials exist):
 ```bash

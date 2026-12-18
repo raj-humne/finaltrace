@@ -230,7 +230,7 @@ arithmetic is in `docs/04-DETECTION-ENGINE.md` §4.2, and it's asserted as a tes
 | Correlation graph (UI) | `react-force-graph-2d` | Force-directed layout for the node/edge evidence graph |
 | Virtualised lists | `@tanstack/react-virtual` | The triage queue scrolls 1,000+ rows without pagination |
 | Fonts | Archivo (interface), Source Serif 4 (the narrative paragraph only), JetBrains Mono (tabular values only) | Three typefaces, three non-overlapping jobs — see the design rationale in `docs/06-FRONTEND-DESIGN.md` |
-| Local dev server for the frontend's own auth cookie handling | Express (`server/`) | Small Node proxy so cookie-based sessions work correctly against Vite's dev server |
+| Dev proxy | Vite `server.proxy` | `/api` is proxied to the FastAPI backend on :8000 so session cookies work in development |
 | Deployment (designed) | Docker Compose — `db`, `api`, `web`, one-shot `runner` under a `pipeline` profile | Local, offline-capable demo; Postgres or SQLite interchangeably |
 
 ---

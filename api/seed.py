@@ -1,5 +1,5 @@
 """Fixture data for local dev / the contract test suite, run before Track A's
-engine produces real Parquet/DB artifacts (see PROMPTS.md Track B brief:
+engine produces real Parquet/DB artifacts (see docs/PROMPTS.md Track B brief:
 "Build against fixtures; swap to real artifacts when Track A lands").
 
 Every number here is computed from docs/04-DETECTION-ENGINE.md section 4.2's

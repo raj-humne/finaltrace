@@ -526,7 +526,7 @@ def assert_real_data(dataset_profile: dict) -> None:
         raise SyntheticDataRejected(
             f"refusing to emit an evaluation report from data_source={source!r}. "
             "Only real_cert_r42 may produce a reported number (docs/07-EVALUATION "
-            "section 9; PROJECT_CONTEXT.md section 6.2)."
+            "section 9; docs/PROJECT_CONTEXT.md section 6.2)."
         )
 
 

@@ -2,7 +2,7 @@
 
 Runs the real ablation pipeline end to end against the synthetic generator -
 the same dev-fixture pattern tests/test_run.py already uses. This is a
-legitimate use of synthetic data (PROJECT_CONTEXT.md section 6.2): it proves
+legitimate use of synthetic data (docs/PROJECT_CONTEXT.md section 6.2): it proves
 every row actually executes and every real engine function is wired
 correctly, without needing the ~14-minute real-CERT corpus on every change.
 It is never used to assert a specific recall/precision *value* - only that

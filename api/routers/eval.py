@@ -1,6 +1,6 @@
 """GET /eval/report proxies the artifact Track D's engine/eval/harness.py
 writes (docs/07-EVALUATION.md section 8). Track B does not compute these
-numbers — D5 in PROMPTS.md requires the harness itself to refuse to emit a
+numbers — D5 in docs/PROMPTS.md requires the harness itself to refuse to emit a
 report without a real-CERT provenance marker, so fabricating one here would
 defeat that guard. Until the harness has run, this honestly 404s.
 """

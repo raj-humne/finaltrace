@@ -11,7 +11,7 @@ parsing, running Pipeline, handing off to the harness) against the fast
 synthetic fixture during development. It bypasses only THIS CLI's early
 pre-check - `engine.eval.harness.assert_real_data`, called inside
 `build_report`, has no bypass and always refuses non-real data regardless of
-this flag (PROJECT_CONTEXT.md section 6.2). That is deliberate: a "real data"
+this flag (docs/PROJECT_CONTEXT.md section 6.2). That is deliberate: a "real data"
 guard with an escape hatch is not a guard. So with `--allow-synthetic` on
 synthetic data, expect the pipeline to run to completion and then the run to
 still correctly fail with no report written - that failure is the guard

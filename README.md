@@ -66,23 +66,25 @@ Start with [`PROJECT_OVERVIEW.md`](PROJECT_OVERVIEW.md): the end-to-end descript
 
 Python 3.11 · Pandas · scikit-learn · FastAPI · Pydantic v2 · SQLAlchemy · SQLite (demo) · React 18 + TypeScript + Tailwind + shadcn/ui · Recharts · react-force-graph
 
-## Repository layout (target)
+## Repository layout
 
 ```
 sentineltrace/
-├── docs/                      # this specification set
-├── engine/                    # detection core — pure Python, no web deps
-│   ├── ingest/                # loaders + adapter layer
-│   ├── features/              # feature extraction
-│   ├── detect/                # rules, ML, scoring
-│   ├── correlate/             # graph building, incident assembly
-│   ├── explain/               # narrative + counterfactual
-│   └── eval/                  # ground-truth scoring harness
+├── PROJECT_OVERVIEW.md        # end-to-end description and tech stack
+├── docs/                      # specs 01-12, ADRs, PROJECT_CONTEXT.md, PROMPTS.md
+├── engine/                    # detection core: pure Python, no web deps
+│   ├── ingest/  features/  detect/  correlate/  explain/  route/  feedback/  eval/  core/
 ├── api/                       # FastAPI service
-├── web/                       # React dashboard
-├── data/                      # CERT r4.2 (gitignored) + precomputed artifacts
-├── tests/
-└── run-local.ps1 / run-local.bat
+│   ├── routers/  schemas/  models/  security/  db/
+├── web/                       # React + TypeScript dashboard (src/pages, src/components, src/hooks)
+├── agent/                     # optional Windows USB endpoint agent for the live demo
+├── config/                    # YAML: rules, triage, correlation, features, domains
+├── alembic/                   # database migrations
+├── tools/                     # synthetic generator, dataset reducer, live-demo and real-CERT runners
+├── tests/                     # pytest + hypothesis
+├── scripts/                   # run-local.ps1 / run-local.bat
+├── data/                      # CERT r4.2 (gitignored), demo corpus, artifacts
+├── requirements.txt  alembic.ini  render.yaml
 ```
 
 ## Quick start
@@ -91,10 +93,10 @@ Runs locally, no Docker required. `SENTINEL_DB=sqlite:///./data/demo.db` drops
 Postgres entirely — the backend and frontend talk to a local SQLite file.
 
 ```powershell
-./run-local.ps1
+./scripts/run-local.ps1
 ```
 
-(or `run-local.bat`). This launches the FastAPI backend on
+(or `scripts/run-local.bat`). This launches the FastAPI backend on
 `http://localhost:8000` (docs at `/docs`) and the Vite dev server on
 `http://localhost:5173`, which proxies `/api` straight to the backend.
 

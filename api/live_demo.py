@@ -46,8 +46,7 @@ from api.models.detection import ConfigVersion, Signal as SignalRow, UserDayScor
 from api.models.explain import Attribution, Narrative
 from api.models.feedback import Review, Suppression
 from api.models.features import UserDayFeature
-from api.models.identity import User
-from api.models.ingest import Event, IngestRun
+from api.models.ingest import Event
 from api.models.mitigation import MitigationAction
 from engine.core.config import Config, load_config
 from engine.run import Pipeline
