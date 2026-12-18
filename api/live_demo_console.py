@@ -7,10 +7,16 @@ scriptable alternative for a rehearsed, timed run; this is the walk-up-and-
 click alternative for someone who isn't comfortable with a terminal.
 
 Every button calls the exact same real endpoints
-(POST /auth/login, POST /live-demo/inject, POST /live-demo/reset) that the
-CLI script and any other client use - this page contains no detection logic
-of its own, only fetch() calls with credentials: 'include' so the session
-cookie set by /auth/login is sent on every follow-up request.
+(POST /auth/login, GET /live-demo/users, POST /live-demo/inject,
+POST /live-demo/reset) that the CLI script and any other client use - this
+page contains no detection logic of its own, only fetch() calls with
+credentials: 'include' so the session cookie set by /auth/login is sent on
+every follow-up request.
+
+Design: one memorable element, the threat scale - a 0-100 bar split at the
+engine's real triage boundaries (config/triage.yaml: risk 40 and 70) with a
+fill that moves as each step lands. Everything else is quiet: sections divided
+by rules, not cards. Light by default, dark with the device's dark mode.
 
 No external fonts, scripts or images: venue Wi-Fi is often offline or
 filtered, and the page must render the same with no internet at all.
@@ -22,199 +28,214 @@ CONSOLE_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SentinelTrace &middot; Live Attack Console</title>
+<meta name="color-scheme" content="light dark">
+<title>SentinelTrace &middot; Attack console</title>
 <style>
   :root {
-    color-scheme: dark;
-    --bg: #070b0e; --panel: #0f161b; --panel-2: #151f26; --raised: #1c2830;
-    --line: #243540; --line-2: #2f4552;
-    --ink: #eef4f7; --ink-2: #b4c3cb; --muted: #7d8f99;
-    --accent: #ff8a3d; --accent-ink: #1a0d03;
-    --good: #2fd896; --warn: #ffc23d; --bad: #ff5d5b; --info: #5fb4ff;
-    --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, Menlo, monospace;
-    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --bg: #e9edf1; --surface: #ffffff; --sunken: #f3f6f8;
+    --ink: #0f1b27; --ink-2: #3b4a59; --muted: #66768a;
+    --line: #d3dbe3; --line-2: #b5c0cc;
+    --brand: #12385f; --brand-ink: #ffffff; --brand-hover: #1b4d82;
+    --calm: #1f7f8e; --caution: #c98a0d; --alarm: #c33a2f; --done: #1f8a5f;
+    --calm-bg: #e3f1f3; --caution-bg: #fbf0d6; --alarm-bg: #f9e1de;
+    --focus: #1b6fd1;
+    --sans: "Bahnschrift", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b121a; --surface: #121c27; --sunken: #0e1620;
+      --ink: #e8eef5; --ink-2: #b4c1ce; --muted: #8190a0;
+      --line: #223040; --line-2: #34475a;
+      --brand: #6aa9f0; --brand-ink: #08121d; --brand-hover: #8bbdf5;
+      --calm: #46b3c4; --caution: #e2a93a; --alarm: #ec6a5f; --done: #3ec58d;
+      --calm-bg: #12303a; --caution-bg: #35290f; --alarm-bg: #3a1815;
+      --focus: #7db6ff;
+    }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--ink); }
-  body { font: 15px/1.5 var(--sans); min-height: 100vh; -webkit-font-smoothing: antialiased; }
-  button, input { font: inherit; color: inherit; }
-  .mono { font-family: var(--mono); }
+  html { color-scheme: light dark; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; min-height: 100vh;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
   .hidden { display: none !important; }
+  .num { font-variant-numeric: tabular-nums; }
+  .mono { font-family: var(--mono); }
 
-  /* ---------- top bar ---------- */
+  /* ---------- header ---------- */
   header {
-    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
-    padding: 14px 24px; border-bottom: 1px solid var(--line); background: var(--panel);
-    position: sticky; top: 0; z-index: 5;
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding: 12px 28px; background: var(--surface); border-bottom: 1px solid var(--line);
   }
   .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; }
-  .brand svg { flex: none; }
-  .brand b { font-size: 16px; letter-spacing: .2px; }
-  .brand span { color: var(--muted); font-size: 13px; }
-  .pill {
-    display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px;
-    border: 1px solid var(--line-2); border-radius: 999px; font-size: 12.5px; color: var(--ink-2);
-    background: var(--panel-2); white-space: nowrap;
-  }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
-  .dot.ok { background: var(--good); box-shadow: 0 0 0 3px rgba(47,216,150,.18); }
-  .dot.bad { background: var(--bad); box-shadow: 0 0 0 3px rgba(255,93,91,.18); }
-  .linkbtn { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 4px 2px; }
-  .linkbtn:hover { color: var(--ink); }
-
-  .notice {
-    max-width: 1240px; margin: 18px auto 0; padding: 0 24px; color: var(--muted); font-size: 12.5px;
-  }
-  .notice b { color: var(--ink-2); font-weight: 600; }
+  .brand b { font-size: 17px; font-weight: 700; letter-spacing: .1px; }
+  .brand span { color: var(--muted); }
+  .status { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--ink-2); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--line-2); flex: none; }
+  .dot.ok { background: var(--done); }
+  .dot.bad { background: var(--alarm); }
+  .who { font-size: 13.5px; color: var(--ink-2); }
+  .link { background: none; border: 0; padding: 4px 2px; color: var(--muted); cursor: pointer; font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; }
+  .link:hover { color: var(--ink); }
 
   /* ---------- layout ---------- */
-  main { max-width: 1240px; margin: 0 auto; padding: 16px 24px 48px; }
-  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
-  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } header { padding: 12px 16px; } main, .notice { padding-left: 16px; padding-right: 16px; } }
+  main { max-width: 1280px; margin: 0 auto; padding: 26px 28px 56px; }
+  .cols { display: grid; grid-template-columns: minmax(340px, 420px) minmax(0, 1fr); gap: 36px; align-items: start; }
+  @media (max-width: 960px) { .cols { grid-template-columns: 1fr; gap: 28px; } header, main { padding-left: 16px; padding-right: 16px; } }
+  .rail { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 6px 22px 22px; }
+  .rail section { padding: 20px 0; border-top: 1px solid var(--line); }
+  .rail section:first-child { border-top: 0; }
+  h2 { margin: 0 0 12px; font-size: 15px; font-weight: 700; }
+  .help { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; }
 
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
-  .panel-h {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 14px 18px; border-bottom: 1px solid var(--line);
+  /* ---------- controls ---------- */
+  label { display: block; margin: 0 0 6px; font-size: 13.5px; color: var(--ink-2); }
+  input, select {
+    width: 100%; padding: 11px 12px; background: var(--sunken); border: 1px solid var(--line-2);
+    border-radius: 9px; font-size: 15px;
   }
-  .panel-h h2 { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .6px; text-transform: uppercase; color: var(--ink-2); }
-  .panel-b { padding: 18px; }
-
-  /* ---------- sign in ---------- */
-  .signin { max-width: 400px; margin: 9vh auto 0; }
-  .signin h1 { font-size: 22px; margin: 0 0 6px; }
-  .signin p { color: var(--muted); margin: 0 0 22px; font-size: 14px; }
-  label { display: block; font-size: 12.5px; color: var(--ink-2); margin: 14px 0 6px; }
-  input {
-    width: 100%; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 8px;
-    padding: 11px 12px; font-size: 15px;
-  }
-  input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255,138,61,.18); }
-
-  /* ---------- buttons ---------- */
   .btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-    border-radius: 8px; padding: 11px 16px; font-weight: 600; font-size: 14.5px; cursor: pointer;
-    border: 1px solid transparent; transition: background .15s, border-color .15s, opacity .15s;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+    padding: 11px 16px; border-radius: 9px; border: 1px solid transparent; font-weight: 650; font-size: 14.5px;
+    transition: background-color .15s, border-color .15s;
   }
   .btn:disabled { opacity: .45; cursor: not-allowed; }
-  .btn-primary { background: var(--accent); color: var(--accent-ink); }
-  .btn-primary:hover:not(:disabled) { background: #ff9c58; }
-  .btn-outline { background: var(--panel-2); border-color: var(--line-2); color: var(--ink); }
-  .btn-outline:hover:not(:disabled) { border-color: var(--accent); }
-  .btn-danger { background: transparent; border-color: rgba(255,93,91,.45); color: #ff8f8d; }
-  .btn-danger:hover:not(:disabled) { background: rgba(255,93,91,.08); }
+  .btn-brand { background: var(--brand); color: var(--brand-ink); }
+  .btn-brand:hover:not(:disabled) { background: var(--brand-hover); }
+  .btn-line { background: transparent; border-color: var(--line-2); color: var(--ink); }
+  .btn-line:hover:not(:disabled) { border-color: var(--ink-2); }
+  .btn-danger { background: transparent; color: var(--alarm); border-color: color-mix(in srgb, var(--alarm) 45%, transparent); }
+  .btn-danger:hover:not(:disabled) { background: var(--alarm-bg); }
   .btn-block { width: 100%; }
-  .btn-sm { padding: 7px 12px; font-size: 13px; }
-  .row { display: flex; gap: 10px; flex-wrap: wrap; }
-  .row > .btn { flex: 1 1 180px; }
+  .btn-sm { padding: 6px 12px; font-size: 13px; }
 
-  /* ---------- subject ---------- */
-  .subject {
-    display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center;
-    padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); margin-bottom: 16px;
+  /* ---------- insider ---------- */
+  .persona { margin-top: 14px; }
+  .persona .name { font-weight: 700; font-size: 16px; }
+  .persona .role { color: var(--muted); font-size: 13.5px; }
+  .route { margin-top: 12px; display: flex; align-items: center; gap: 0; font-size: 13px; }
+  .pc { padding: 7px 11px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--sunken); white-space: nowrap; }
+  .pc small { display: block; color: var(--muted); font-size: 11.5px; line-height: 1.2; }
+  .pc b { font-weight: 650; }
+  .pc.target { border-color: var(--caution); background: var(--caution-bg); }
+  .wire { flex: 1 1 24px; min-width: 24px; height: 2px; background: var(--line-2); position: relative; }
+  .wire::after { content: ""; position: absolute; right: -1px; top: -4px; border-left: 7px solid var(--line-2); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+  .route-note { margin: 8px 0 0; color: var(--muted); font-size: 12.5px; }
+
+  /* ---------- launch ---------- */
+  .launch { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .launch button {
+    text-align: left; display: block; cursor: pointer; padding: 14px; border-radius: 11px;
+    border: 1px solid var(--line-2); background: var(--sunken); transition: border-color .15s, background-color .15s;
   }
-  .avatar {
-    width: 44px; height: 44px; border-radius: 10px; display: grid; place-items: center;
-    background: rgba(255,138,61,.14); color: var(--accent); font-weight: 700; font-family: var(--mono); font-size: 13px;
+  .launch button:hover:not(:disabled) { border-color: var(--ink-2); }
+  .launch button:disabled { opacity: .45; cursor: not-allowed; }
+  .launch b { display: block; font-size: 16px; }
+  .launch span { display: block; margin-top: 4px; font-size: 12.8px; color: var(--muted); line-height: 1.4; }
+  .launch .lo b { color: var(--calm); }
+  .launch .hi b { color: var(--alarm); }
+  .launch .hi { background: var(--alarm-bg); border-color: color-mix(in srgb, var(--alarm) 40%, transparent); }
+  @media (max-width: 440px) { .launch { grid-template-columns: 1fr; } }
+
+  /* ---------- step timeline ---------- */
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .step { display: grid; grid-template-columns: 22px 1fr auto; gap: 12px; padding: 0 0 16px; position: relative; align-items: start; }
+  .step:last-child { padding-bottom: 0; }
+  .step::before { content: ""; position: absolute; left: 10px; top: 22px; bottom: 0; width: 2px; background: var(--line); }
+  .step:last-child::before { display: none; }
+  .pin { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line-2); background: var(--surface); display: grid; place-items: center; font-size: 12px; color: var(--surface); margin-top: 1px; z-index: 1; }
+  .step.running .pin { border-color: var(--caution); background: var(--caution-bg); }
+  .step.running .pin::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--caution); }
+  .step.done .pin { border-color: var(--done); background: var(--done); }
+  .step.done::before { background: var(--done); }
+  .step .t { font-weight: 650; font-size: 14.5px; line-height: 1.3; }
+  .step .d { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .step .stage { font-weight: 500; color: var(--muted); font-size: 12.5px; margin-left: 6px; }
+  .step-actions { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .step-actions .btn { flex: 1 1 140px; }
+
+  /* ---------- verdict panel ---------- */
+  .stage-panel { min-width: 0; }
+  .hero { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px 28px 26px; }
+  .hero-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  .hero h2 { margin: 0 0 2px; color: var(--ink-2); font-weight: 600; }
+  .score { font-size: clamp(60px, 9vw, 104px); line-height: .95; font-weight: 700; letter-spacing: -2px; }
+  .score small { font-size: .28em; letter-spacing: 0; color: var(--muted); font-weight: 500; margin-left: 4px; }
+  .verdict { text-align: right; }
+  .lane { display: inline-block; padding: 5px 13px; border-radius: 999px; font-weight: 700; font-size: 14.5px; background: var(--sunken); color: var(--muted); border: 1px solid var(--line-2); }
+  .lane.AUTO_FLAG { background: var(--alarm-bg); color: var(--alarm); border-color: transparent; }
+  .lane.ANALYST_REVIEW { background: var(--caution-bg); color: var(--caution); border-color: transparent; }
+  .lane.MONITOR, .lane.SUPPRESSED { background: var(--calm-bg); color: var(--calm); border-color: transparent; }
+  .clock { margin-top: 8px; color: var(--muted); font-size: 13px; }
+
+  .scale { position: relative; margin: 26px 0 0; padding-bottom: 30px; }
+  .track {
+    position: relative; height: 18px; border-radius: 9px; overflow: hidden;
+    background: linear-gradient(90deg, var(--calm-bg) 0 40%, var(--caution-bg) 40% 70%, var(--alarm-bg) 70% 100%);
+    border: 1px solid var(--line);
   }
-  select { width: 100%; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 8px; padding: 11px 12px; font-size: 15px; color: var(--ink); }
-  select:focus { outline: none; border-color: var(--accent); }
-  .subject .name { font-weight: 600; }
-  .subject .meta { color: var(--muted); font-size: 12.5px; }
-  .subject .meta .mono { color: var(--ink-2); }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--muted); border-radius: 9px 0 0 9px; transition: width .8s cubic-bezier(.2,.8,.2,1), background-color .3s; }
+  .tick { position: absolute; top: 0; height: 18px; width: 2px; background: var(--surface); opacity: .9; }
+  .zone { position: absolute; top: 24px; font-size: 12.8px; color: var(--muted); white-space: nowrap; }
+  .zone b { color: var(--ink-2); font-weight: 650; }
+  .zone.z1 { left: 0; } .zone.z2 { left: 40%; padding-left: 8px; } .zone.z3 { left: 70%; padding-left: 8px; }
+  @media (max-width: 520px) { .zone span { display: none; } }
 
-  /* ---------- steps ---------- */
-  .steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 8px; }
-  .step {
-    display: grid; grid-template-columns: 30px 1fr auto; gap: 12px; align-items: center;
-    padding: 12px 12px 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2);
-    transition: border-color .2s, background .2s;
-  }
-  .step .n {
-    width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
-    border: 1px solid var(--line-2); font-family: var(--mono); font-size: 12.5px; color: var(--ink-2);
-  }
-  .step .t { font-weight: 600; font-size: 14.5px; }
-  .step .d { color: var(--muted); font-size: 12.5px; }
-  .tag {
-    display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase;
-    padding: 1px 7px; border-radius: 4px; margin-left: 6px; vertical-align: 1px;
-    background: rgba(95,180,255,.12); color: var(--info);
-  }
-  .tag.exfil { background: rgba(255,93,91,.13); color: var(--bad); }
-  .tag.collect { background: rgba(255,194,61,.13); color: var(--warn); }
-  .step.running { border-color: var(--accent); background: rgba(255,138,61,.06); }
-  .step.running .n { border-color: var(--accent); color: var(--accent); }
-  .step.done { border-color: rgba(47,216,150,.4); }
-  .step.done .n { background: var(--good); border-color: var(--good); color: #04140d; font-weight: 700; }
-  .step.next .n { border-color: var(--ink-2); color: var(--ink); }
-  .hint { color: var(--muted); font-size: 12.5px; margin: 12px 0 0; }
-  .divider { height: 1px; background: var(--line); margin: 18px 0; }
+  .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 6px; border-top: 1px solid var(--line); }
+  .fact { padding: 14px 0 0; }
+  .fact + .fact { padding-left: 18px; border-left: 1px solid var(--line); }
+  .fact span { display: block; color: var(--muted); font-size: 13px; }
+  .fact b { font-size: 24px; font-weight: 700; }
 
-  /* ---------- engine response ---------- */
-  .state { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--ink-2); }
-  .spinner {
-    width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent);
-    animation: spin .8s linear infinite;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } * { transition: none !important; } }
+  .empty { padding: 34px 0 6px; color: var(--muted); max-width: 46ch; }
+  .empty b { display: block; color: var(--ink); font-size: 17px; margin-bottom: 4px; }
 
-  .empty { text-align: center; padding: 38px 12px; color: var(--muted); }
-  .empty b { display: block; color: var(--ink-2); font-size: 15px; margin-bottom: 4px; }
+  .band { margin-top: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px 28px; }
+  .band h2 { margin-bottom: 14px; }
+  .chain { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+  .link-stage { text-align: center; font-size: 12.8px; color: var(--muted); }
+  .link-stage i { display: block; height: 10px; border-radius: 3px; background: var(--sunken); border: 1px solid var(--line); margin-bottom: 7px; transition: background-color .4s, border-color .4s; }
+  .link-stage.on { color: var(--ink); font-weight: 650; }
+  .link-stage.on i { background: var(--alarm); border-color: var(--alarm); }
 
-  .score { display: grid; grid-template-columns: auto 1fr; gap: 22px; align-items: center; }
-  .risk-num { font-family: var(--mono); font-size: 64px; line-height: 1; font-weight: 700; letter-spacing: -2px; }
-  .risk-num small { font-size: 18px; color: var(--muted); letter-spacing: 0; font-weight: 500; }
-  .risk-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 6px; }
-  .lane {
-    display: inline-block; font-weight: 700; font-size: 12px; letter-spacing: .6px; padding: 4px 10px; border-radius: 6px;
-    background: var(--raised); color: var(--ink-2);
-  }
-  .lane.AUTO_FLAG { background: rgba(255,93,91,.16); color: var(--bad); }
-  .lane.ANALYST_REVIEW { background: rgba(255,194,61,.16); color: var(--warn); }
-  .lane.MONITOR { background: rgba(95,180,255,.14); color: var(--info); }
-  .meter { height: 8px; border-radius: 99px; background: var(--raised); overflow: hidden; margin: 12px 0 10px; }
-  .meter i { display: block; height: 100%; width: 0; border-radius: 99px; background: var(--ink-2); transition: width .6s ease, background .3s; }
-  .kv { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 10px; margin-top: 4px; }
-  .kv div { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; }
-  .kv span { display: block; color: var(--muted); font-size: 11.5px; }
-  .kv b { font-family: var(--mono); font-size: 16px; }
-
-  .sub-h { font-size: 11.5px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); margin: 20px 0 8px; font-weight: 600; }
-  .chain { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 4px; }
-  .chain div {
-    text-align: center; font-size: 10.5px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase;
-    padding: 8px 2px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  }
-  .chain div.on { background: rgba(255,93,91,.14); border-color: rgba(255,93,91,.5); color: #ffb3b2; }
-
-  .climb { display: flex; align-items: flex-end; gap: 8px; height: 92px; padding: 8px 10px 0; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
-  .climb .bar { flex: 1 1 0; max-width: 56px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 3px; }
-  .climb .bar i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--ink-2); min-height: 2px; transition: height .5s ease; }
-  .climb .bar span { font-family: var(--mono); font-size: 11px; color: var(--ink-2); }
-  .climb-x { display: flex; gap: 8px; padding: 4px 10px 0; }
-  .climb-x span { flex: 1 1 0; max-width: 56px; text-align: center; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-  .mit { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 13px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); }
-  .mit dt { color: var(--muted); }
-  .mit dd { margin: 0; font-family: var(--mono); color: var(--ink); overflow-wrap: anywhere; }
-  .ok-t { color: var(--good) !important; } .bad-t { color: var(--bad) !important; }
-
-  .open { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
-  .open .mono { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .two { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; }
+  @media (max-width: 760px) { .two { grid-template-columns: 1fr; } }
+  .climb { display: flex; align-items: flex-end; gap: 6px; height: 100px; }
+  .bar { flex: 1 1 0; max-width: 60px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+  .bar i { display: block; width: 100%; min-height: 3px; border-radius: 4px 4px 0 0; transition: height .6s cubic-bezier(.2,.8,.2,1); }
+  .bar span { font-size: 12px; color: var(--ink-2); }
+  .climb-x { display: flex; gap: 6px; margin-top: 6px; }
+  .climb-x span { flex: 1 1 0; max-width: 60px; text-align: center; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 14px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .good { color: var(--done); } .bad { color: var(--alarm); }
+  .open { margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .open .mono { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
   a.btn { text-decoration: none; }
 
   .log {
-    font-family: var(--mono); font-size: 12px; line-height: 1.65; background: #05080a; border: 1px solid var(--line);
-    border-radius: 8px; padding: 10px 12px; height: 168px; overflow-y: auto; color: var(--ink-2);
+    height: 170px; overflow-y: auto; font-family: var(--mono); font-size: 12.5px; line-height: 1.7;
+    background: var(--sunken); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; color: var(--ink-2);
   }
-  .log .ts { color: var(--muted); }
-  .log .e { color: var(--bad); } .log .g { color: var(--good); } .log .a { color: var(--accent); }
+  .log .ts { color: var(--muted); margin-right: 10px; }
+  .log .e { color: var(--alarm); } .log .g { color: var(--done); } .log .a { color: var(--caution); }
+  .err { margin-top: 12px; padding: 10px 14px; border-radius: 9px; background: var(--alarm-bg); color: var(--alarm); font-size: 13.5px; }
 
-  .err-box { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: rgba(255,93,91,.08); border: 1px solid rgba(255,93,91,.35); color: #ffb3b2; font-size: 13px; }
+  .busy { display: inline-flex; align-items: center; gap: 9px; color: var(--ink-2); font-size: 13.5px; }
+  .spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--brand); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation: none; } * { transition: none !important; } }
+
+  /* ---------- sign in ---------- */
+  .signin { max-width: 400px; margin: 11vh auto 0; padding: 0 16px; }
+  .signin .box { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 28px; }
+  .signin h1 { margin: 0 0 6px; font-size: 22px; }
+  .signin p { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+  .signin .field { margin-bottom: 14px; }
 </style>
 </head>
 <body>
@@ -222,127 +243,140 @@ CONSOLE_HTML = r"""<!doctype html>
 <header>
   <div class="brand">
     <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M12 2.5 4 5.5v6.2c0 4.6 3.3 8.6 8 9.8 4.7-1.2 8-5.2 8-9.8V5.5l-8-3Z" stroke="#ff8a3d" stroke-width="1.8" stroke-linejoin="round"/>
-      <path d="M8 12.5h2.2l1.3-3 2 6 1.3-3H16" stroke="#ff8a3d" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M12 2.6 4.2 5.5v6c0 4.5 3.2 8.3 7.8 9.6 4.6-1.300 7.800-5.100 7.800-9.600v-6L12 2.600Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+      <path d="M8 12.400h2.100l1.400-3.200 2 6.200 1.300-3H16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>
-    <div><b>SentinelTrace</b> <span>&nbsp;Live Attack Console</span></div>
+    <div><b>SentinelTrace</b> <span>Attack console</span></div>
   </div>
-  <span class="pill" id="engine-pill"><span class="dot" id="engine-dot"></span><span id="engine-text">Checking engine&hellip;</span></span>
-  <span class="pill hidden" id="user-pill"><span id="user-text"></span></span>
-  <button class="linkbtn hidden" id="logout-btn" type="button">Sign out</button>
+  <span class="status" role="status"><span class="dot" id="engine-dot"></span><span id="engine-text">Checking the engine</span></span>
+  <span class="who hidden" id="user-text"></span>
+  <button class="link hidden" id="logout-btn" type="button">Sign out</button>
 </header>
 
 <!-- ============ SIGN IN ============ -->
 <section id="signin-view" class="signin hidden">
-  <div class="panel"><div class="panel-b" style="padding:26px;">
-    <h1>Operator sign-in</h1>
-    <p>You play the insider. Every action you send is written as real log data and scored live by the detection engine.</p>
-    <form id="login-form" autocomplete="on">
-      <label for="u">Username</label>
-      <input id="u" name="username" autocomplete="username" required>
-      <label for="p">Password</label>
-      <input id="p" name="password" type="password" autocomplete="current-password" required>
-      <button class="btn btn-primary btn-block" id="login-btn" type="submit" style="margin-top:20px;">Sign in</button>
-      <div class="err-box hidden" id="login-err" role="alert"></div>
+  <div class="box">
+    <h1>Sign in to start</h1>
+    <p>You play the insider. Everything you send is written as real log data and scored by the live detection engine.</p>
+    <form id="login-form">
+      <div class="field"><label for="u">Username</label><input id="u" name="username" autocomplete="username" required></div>
+      <div class="field"><label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn btn-brand btn-block" id="login-btn" type="submit">Sign in</button>
+      <div class="err hidden" id="login-err" role="alert"></div>
     </form>
-  </div></div>
+  </div>
 </section>
 
 <!-- ============ CONSOLE ============ -->
-<div id="console-view" class="hidden">
-  <p class="notice"><b>Controlled simulation.</b> Events are written to a dedicated synthetic dataset and scored by the same engine that scores every other incident. Nothing leaves this network.</p>
-  <main>
-    <div class="grid">
+<main id="console-view" class="hidden">
+  <div class="cols">
 
-      <!-- left: playbook -->
-      <section class="panel">
-        <div class="panel-h"><h2>Insider playbook</h2><span class="pill mono" id="day-pill" title="Time of the latest injected event">ready</span></div>
-        <div class="panel-b">
-          <label for="user-pick" style="margin-top:0;">Who plays the insider?</label>
-          <select id="user-pick" aria-label="Employee"></select>
-          <div class="subject" style="margin-top:12px;">
-            <div class="avatar" id="subj-av">--</div>
-            <div>
-              <div class="name"><span id="subj-name">&ndash;</span> <span class="tag" id="subj-role"></span></div>
-              <div class="meta">Own workstation <span class="mono" id="subj-own">&ndash;</span> &middot; colleague's workstation <span class="mono" id="subj-for">&ndash;</span> &middot; 9-week clean baseline</div>
-            </div>
+    <!-- left rail: set up and launch -->
+    <div class="rail">
+      <section>
+        <h2>Who is the insider?</h2>
+        <label for="user-pick">Employee</label>
+        <select id="user-pick"></select>
+        <div class="persona">
+          <div class="name" id="subj-name">&nbsp;</div>
+          <div class="role" id="subj-role">&nbsp;</div>
+          <div class="route" aria-label="Where the attack happens">
+            <div class="pc"><small>Own PC</small><b id="route-own">&ndash;</b></div>
+            <div class="wire"></div>
+            <div class="pc target"><small>Colleague's PC</small><b id="route-for">&ndash;</b></div>
           </div>
-
-          <div class="sub-h" style="margin-top:4px;">Attack severity</div>
-          <div class="row">
-            <button class="btn btn-outline" id="low-btn" type="button">Low attack<br><small style="font-weight:400;color:var(--muted)">off-hours logon + USB</small></button>
-            <button class="btn btn-primary" id="high-btn" type="button">High attack<br><small style="font-weight:400">full kill chain</small></button>
-          </div>
-          <div class="divider"></div>
-          <div class="sub-h" style="margin-top:0;">Or build it step by step</div>
-
-          <div class="row">
-            <button class="btn btn-outline" id="autoplay-btn" type="button">&#9654;&nbsp; Play steps one by one</button>
-          </div>
-          <button class="btn btn-outline btn-block hidden" id="stop-btn" type="button" style="margin-top:10px;">Stop after this step</button>
-
-          <ol class="steps" id="steps"></ol>
-          <p class="hint">Every event is stamped with the current time. Steps add to the attack in progress, so the risk climbs with each one. Reset before each new demo.</p>
-
-          <div class="divider"></div>
-          <button class="btn btn-danger btn-block" id="reset-btn" type="button">Reset demo (all employees)</button>
+          <p class="route-note">The logon is on their own PC. The USB and file activity happen on the colleague's PC.</p>
         </div>
       </section>
 
-      <!-- right: engine response -->
-      <section class="panel">
-        <div class="panel-h"><h2>Detection engine response</h2><div class="state" id="state"><span>Idle</span></div></div>
-        <div class="panel-b">
-          <div id="result-empty" class="empty">
-            <b>No activity yet</b>
-            Send a step or run the attack. The engine's verdict appears here, and on the analyst dashboard, within seconds.
-          </div>
-
-          <div id="result" class="hidden">
-            <div class="score">
-              <div>
-                <div class="risk-label">Risk</div>
-                <div class="risk-num" id="r-risk">0<small>/100</small></div>
-              </div>
-              <div>
-                <span class="lane" id="r-lane">&ndash;</span>
-                <div class="meter"><i id="r-meter"></i></div>
-                <div class="kv">
-                  <div><span>Confidence</span><b id="r-conf">&ndash;</b></div>
-                  <div><span>Signals</span><b id="r-sig">&ndash;</b></div>
-                  <div><span>Events</span><b id="r-evt">&ndash;</b></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="sub-h">Kill chain reached</div>
-            <div class="chain" id="r-chain"></div>
-
-            <div class="sub-h">Risk as evidence arrived</div>
-            <div class="climb" id="r-climb"></div>
-            <div class="climb-x" id="r-climb-x"></div>
-
-            <div id="r-mit-wrap" class="hidden">
-              <div class="sub-h">Automated response</div>
-              <dl class="mit" id="r-mit"></dl>
-            </div>
-
-            <div class="open">
-              <span class="mono" id="r-id"></span>
-              <a class="btn btn-outline btn-sm" id="r-open" target="_blank" rel="noopener">Open in analyst dashboard &rarr;</a>
-            </div>
-          </div>
-
-          <div class="err-box hidden" id="act-err" role="alert"></div>
-
-          <div class="sub-h">Activity</div>
-          <div class="log" id="log" aria-live="polite"></div>
+      <section>
+        <h2>Launch an attack</h2>
+        <div class="launch">
+          <button type="button" class="lo" id="low-btn"><b>Low attack</b><span>Off-hours logon, then a USB drive on a colleague's PC.</span></button>
+          <button type="button" class="hi" id="high-btn"><b>High attack</b><span>The full chain: copy 45 files, unplug, upload to a paste site.</span></button>
         </div>
       </section>
 
+      <section>
+        <h2>Or build it one step at a time</h2>
+        <ol class="steps" id="steps"></ol>
+        <div class="step-actions">
+          <button class="btn btn-line" id="autoplay-btn" type="button">Play all steps</button>
+          <button class="btn btn-line hidden" id="stop-btn" type="button">Stop after this step</button>
+        </div>
+      </section>
+
+      <section>
+        <button class="btn btn-danger btn-block" id="reset-btn" type="button">Reset demo for every employee</button>
+        <p class="help" style="margin:10px 0 0;">Removes all injected events and incidents. Do this before each new demo.</p>
+      </section>
     </div>
-  </main>
-</div>
+
+    <!-- right: engine verdict -->
+    <div class="stage-panel">
+      <div class="hero" aria-live="polite">
+        <div class="hero-top">
+          <div>
+            <h2>Threat score</h2>
+            <div class="score num" id="r-risk">0<small>/ 100</small></div>
+          </div>
+          <div class="verdict">
+            <span class="lane" id="r-lane">No incident yet</span>
+            <div class="clock" id="state"><span>Waiting for the first event</span></div>
+          </div>
+        </div>
+
+        <div class="scale">
+          <div class="track">
+            <div class="fill" id="r-fill"></div>
+            <div class="tick" style="left:40%"></div><div class="tick" style="left:70%"></div>
+          </div>
+          <div class="zone z1"><b>Monitor</b> <span>below 40</span></div>
+          <div class="zone z2"><b>Analyst review</b> <span>40 to 70</span></div>
+          <div class="zone z3"><b>Auto-flag</b> <span>70 and up</span></div>
+        </div>
+
+        <div class="facts num">
+          <div class="fact"><span>Confidence</span><b id="r-conf">&ndash;</b></div>
+          <div class="fact"><span>Signals</span><b id="r-sig">&ndash;</b></div>
+          <div class="fact"><span>Events</span><b id="r-evt">&ndash;</b></div>
+        </div>
+        <div class="empty" id="result-empty">
+          <b>Nothing sent yet</b>
+          Pick an employee and launch an attack. The engine's verdict lands here and on the analyst dashboard within seconds.
+        </div>
+        <div class="open hidden" id="r-open-row">
+          <span class="mono" id="r-id"></span>
+          <a class="btn btn-brand btn-sm" id="r-open" target="_blank" rel="noopener">Open in the analyst dashboard</a>
+        </div>
+      </div>
+
+      <div class="band">
+        <h2>How far the attack got</h2>
+        <div class="chain" id="r-chain"></div>
+      </div>
+
+      <div class="band two">
+        <div>
+          <h2>Risk after each step</h2>
+          <div class="climb" id="r-climb"></div>
+          <div class="climb-x" id="r-climb-x"></div>
+        </div>
+        <div>
+          <h2>Automated response</h2>
+          <dl class="kv" id="r-mit"><dt>Status</dt><dd class="muted-dd">Not triggered</dd></dl>
+        </div>
+      </div>
+
+      <div class="band">
+        <h2>Activity</h2>
+        <div class="log" id="log" aria-live="polite"></div>
+        <div class="err hidden" id="act-err" role="alert"></div>
+      </div>
+    </div>
+
+  </div>
+</main>
 
 <script>
 (function () {
@@ -353,38 +387,36 @@ CONSOLE_HTML = r"""<!doctype html>
   var STEP_DELAY_MS = 2500;
 
   var STEPS = [
-    { id: "offhours_logon",      title: "Off-hours logon",           tag: "Access",       cls: "",        detail: "Logs on to own PC-1000 well outside the working window learned from 9 weeks of history." },
-    { id: "usb_connect_foreign", title: "USB drive on a colleague's PC", tag: "Staging",  cls: "",        detail: "Plugs removable media into PC-1009, a machine this employee never uses." },
-    { id: "file_copy_burst",     title: "Copy 45 files to USB",      tag: "Collection",   cls: "collect", detail: "Burst of 45 spreadsheets, PDFs and archives copied in about 6 minutes." },
-    { id: "usb_disconnect",      title: "Unplug the USB drive",      tag: "Staging",      cls: "",        detail: "Removes the drive once the copy finishes." },
-    { id: "leak_upload",         title: "Upload to a paste site",    tag: "Exfiltration", cls: "exfil",   detail: "Three uploads to pastebin.com: financials, contracts, roadmap." }
+    { id: "offhours_logon",      title: "Off-hours logon",               stage: "Staging",      detail: "Logs on well outside the working window learned from 9 weeks of history." },
+    { id: "usb_connect_foreign", title: "USB drive on a colleague's PC", stage: "Staging",      detail: "Plugs removable media into a machine this employee never uses." },
+    { id: "file_copy_burst",     title: "Copy 45 files to the USB",      stage: "Collection",   detail: "A burst of spreadsheets, PDFs and archives in about six minutes." },
+    { id: "usb_disconnect",      title: "Unplug the USB drive",          stage: "Staging",      detail: "Removes the drive once the copy is done." },
+    { id: "leak_upload",         title: "Upload to a paste site",        stage: "Exfiltration", detail: "Three uploads to pastebin.com: financials, contracts, roadmap." }
   ];
-  var STAGES = ["Context", "Recon", "Staging", "Collection", "Exfil", "Evasion"];
+  var STAGES = ["Context", "Recon", "Staging", "Collection", "Exfiltration", "Evasion"];
+  var LANES = { AUTO_FLAG: "Auto-flag", ANALYST_REVIEW: "Analyst review", MONITOR: "Monitor", SUPPRESSED: "Suppressed" };
 
   var $ = function (id) { return document.getElementById(id); };
   var busy = false, stopRequested = false;
   var roster = [], currentUser = null;
-  var chainActive = false;      // has the current attack been opened (step 1 or later)?
-  var history = [];             // [{label, risk}] for the current attack
-  var doneSteps = {};
+  var chainActive = false, history = [], doneSteps = {};
+  var shownRisk = 0, timer = null;
 
   /* ---------- helpers ---------- */
-  function now() { var d = new Date(); return d.toTimeString().slice(0, 8); }
+  function show(el, on) { el.classList.toggle("hidden", !on); }
+  function now() { return new Date().toTimeString().slice(0, 8); }
   function log(msg, kind) {
     var line = document.createElement("div");
-    var ts = document.createElement("span"); ts.className = "ts"; ts.textContent = now() + "  ";
+    var ts = document.createElement("span"); ts.className = "ts"; ts.textContent = now();
     var body = document.createElement("span"); if (kind) body.className = kind; body.textContent = msg;
     line.appendChild(ts); line.appendChild(body);
     var box = $("log"); box.appendChild(line); box.scrollTop = box.scrollHeight;
   }
-  function show(el, on) { el.classList.toggle("hidden", !on); }
   function laneColor(lane) {
-    return lane === "AUTO_FLAG" ? "var(--bad)" : lane === "ANALYST_REVIEW" ? "var(--warn)" : lane === "MONITOR" ? "var(--info)" : "var(--ink-2)";
+    return lane === "AUTO_FLAG" ? "var(--alarm)" : lane === "ANALYST_REVIEW" ? "var(--caution)" : (lane === "MONITOR" || lane === "SUPPRESSED") ? "var(--calm)" : "var(--muted)";
   }
   function errText(data, status) {
-    if (data && (data.detail || data.title)) {
-      return typeof data.detail === "string" ? data.detail : (data.title || JSON.stringify(data.detail));
-    }
+    if (data && (data.detail || data.title)) return typeof data.detail === "string" ? data.detail : (data.title || JSON.stringify(data.detail));
     return status === 0 ? "cannot reach the server" : "HTTP " + status;
   }
   function call(method, path, body) {
@@ -401,52 +433,61 @@ CONSOLE_HTML = r"""<!doctype html>
     }, function () { var err = new Error("cannot reach the server"); err.status = 0; throw err; });
   }
   function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
+  var reduceMotion = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  /* ---------- engine health ---------- */
+  function countTo(target) {
+    var el = $("r-risk"), from = shownRisk, t0 = performance.now(), dur = reduceMotion ? 0 : 700;
+    function paint(v) {
+      el.textContent = v.toFixed(1);
+      var s = document.createElement("small"); s.textContent = "/ 100"; el.appendChild(s);
+    }
+    function frame(t) {
+      var k = dur ? Math.min(1, (t - t0) / dur) : 1, e = 1 - Math.pow(1 - k, 3);
+      paint(from + (target - from) * e);
+      if (k < 1) requestAnimationFrame(frame); else shownRisk = target;
+    }
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- engine status ---------- */
   function checkHealth() {
     call("GET", "/health").then(function (h) {
       $("engine-dot").className = "dot ok";
-      $("engine-text").textContent = "Engine online · " + h.engine.rules_loaded + " rules · " + location.host;
+      $("engine-text").textContent = "Engine online, " + h.engine.rules_loaded + " rules";
     }, function () {
       $("engine-dot").className = "dot bad";
-      $("engine-text").textContent = "Engine unreachable · " + location.host;
+      $("engine-text").textContent = "Engine unreachable";
     });
   }
 
   /* ---------- views ---------- */
   function showSignin() {
     show($("signin-view"), true); show($("console-view"), false);
-    show($("user-pill"), false); show($("logout-btn"), false);
+    show($("user-text"), false); show($("logout-btn"), false);
     setTimeout(function () { $("u").focus(); }, 0);
   }
   function showConsole(account) {
-    $("user-text").textContent = account.display_name + " · " + account.role.replace(/_/g, " ");
+    $("user-text").textContent = account.display_name + " (" + account.role.replace(/_/g, " ") + ")";
     show($("signin-view"), false); show($("console-view"), true);
-    show($("user-pill"), true); show($("logout-btn"), true);
+    show($("user-text"), true); show($("logout-btn"), true);
   }
 
-  /* ---------- steps list ---------- */
+  /* ---------- steps timeline ---------- */
   function renderSteps(runningId) {
     var ol = $("steps"); ol.innerHTML = "";
-    var nextIdx = -1;
-    for (var k = 0; k < STEPS.length; k++) { if (!doneSteps[STEPS[k].id]) { nextIdx = k; break; } }
     STEPS.forEach(function (s, i) {
       var li = document.createElement("li");
-      li.className = "step" + (doneSteps[s.id] ? " done" : "") + (runningId === s.id ? " running" : "") +
-                     (!runningId && i === nextIdx && chainActive ? " next" : "");
-      li.innerHTML =
-        '<div class="n">' + (doneSteps[s.id] ? "&#10003;" : (i + 1)) + '</div>' +
-        '<div><div class="t"></div><div class="d"></div></div>' +
-        '<button class="btn btn-outline btn-sm" type="button">Send</button>';
-      li.querySelector(".t").textContent = s.title;
-      var tag = document.createElement("span"); tag.className = "tag " + s.cls; tag.textContent = s.tag;
-      li.querySelector(".t").appendChild(tag);
-      li.querySelector(".d").textContent = s.detail;
-      var b = li.querySelector("button");
-      b.disabled = busy;
-      if (runningId === s.id) b.textContent = "Sending…";
-      else if (doneSteps[s.id]) b.textContent = "Send again";
+      li.className = "step" + (doneSteps[s.id] ? " done" : "") + (runningId === s.id ? " running" : "");
+      var pin = document.createElement("div"); pin.className = "pin"; pin.innerHTML = doneSteps[s.id] ? "&#10003;" : "";
+      var body = document.createElement("div");
+      var t = document.createElement("div"); t.className = "t"; t.textContent = s.title;
+      var st = document.createElement("span"); st.className = "stage"; st.textContent = s.stage; t.appendChild(st);
+      var d = document.createElement("div"); d.className = "d"; d.textContent = s.detail;
+      body.appendChild(t); body.appendChild(d);
+      var b = document.createElement("button"); b.type = "button"; b.className = "btn btn-line btn-sm"; b.disabled = busy;
+      b.textContent = runningId === s.id ? "Sending" : (doneSteps[s.id] ? "Send again" : "Send");
       b.addEventListener("click", function () { runSteps([i]); });
+      li.appendChild(pin); li.appendChild(body); li.appendChild(b);
       ol.appendChild(li);
     });
   }
@@ -455,124 +496,111 @@ CONSOLE_HTML = r"""<!doctype html>
     busy = on;
     ["autoplay-btn", "low-btn", "high-btn", "reset-btn", "user-pick"].forEach(function (id) { $(id).disabled = on; });
     var st = $("state");
-    if (on) {
-      st.innerHTML = '<span class="spinner"></span><span></span>';
-      st.lastChild.textContent = label || "Scoring…";
-    } else {
-      st.innerHTML = "<span>Idle</span>";
-    }
+    if (on) { st.innerHTML = '<span class="busy"><span class="spin"></span><span></span></span>'; st.querySelector(".busy span:last-child").textContent = label || "Scoring"; }
   }
-
-  var timer = null;
+  function idle(text) { $("state").innerHTML = ""; var s = document.createElement("span"); s.textContent = text; $("state").appendChild(s); }
   function startTimer(label) {
     var t0 = Date.now();
-    setBusy(true, label + " · 0.0s");
+    setBusy(true, label + " (0.0s)");
     timer = setInterval(function () {
-      var s = ((Date.now() - t0) / 1000).toFixed(1);
-      var el = $("state").lastChild; if (el) el.textContent = label + " · " + s + "s";
+      var el = $("state").querySelector(".busy span:last-child");
+      if (el) el.textContent = label + " (" + ((Date.now() - t0) / 1000).toFixed(1) + "s)";
     }, 100);
     return t0;
   }
   function stopTimer() { clearInterval(timer); timer = null; }
 
-  /* ---------- result rendering ---------- */
-  function pickIncident(data) {
-    var list = (data && data.incidents_today) || [];
-    if (!list.length) return null;
-    return list.slice().sort(function (a, b) { return b.risk - a.risk; })[0];
-  }
-
+  /* ---------- verdict ---------- */
   function renderResult(data, label) {
-    var inc = pickIncident(data);
-    $("day-pill").textContent = data.injected_through.slice(0, 16).replace("T", " ");
-    show($("result-empty"), false); show($("result"), true);
-    history.push({ label: label, risk: inc ? inc.risk : 0 });
-
+    var list = (data && data.incidents_today) || [];
+    var inc = list.length ? list.slice().sort(function (a, b) { return b.risk - a.risk; })[0] : null;
+    var lane = inc ? inc.triage_lane : "NONE";
     var risk = inc ? inc.risk : 0;
-    $("r-risk").innerHTML = "";
-    $("r-risk").appendChild(document.createTextNode(risk.toFixed(1)));
-    var sm = document.createElement("small"); sm.textContent = "/100"; $("r-risk").appendChild(sm);
-    var lane = inc ? inc.triage_lane : "NO_INCIDENT";
+    history.push({ label: label, risk: risk });
+
+    countTo(risk);
+    $("r-fill").style.width = Math.max(0, Math.min(100, risk)) + "%";
+    $("r-fill").style.background = laneColor(lane);
+    $("r-risk").style.color = lane === "NONE" ? "" : laneColor(lane);
     $("r-lane").className = "lane " + lane;
-    $("r-lane").textContent = inc ? lane.replace(/_/g, " ") : "NO INCIDENT YET";
-    $("r-meter").style.width = Math.max(0, Math.min(100, risk)) + "%";
-    $("r-meter").style.background = laneColor(lane);
-    $("r-risk").style.color = laneColor(lane);
+    $("r-lane").textContent = inc ? (LANES[lane] || lane) : "No incident yet";
     $("r-conf").textContent = inc ? inc.confidence.toFixed(2) : "–";
     $("r-sig").textContent = inc ? inc.signal_count : "0";
     $("r-evt").textContent = inc ? inc.event_count : "0";
+    show($("result-empty"), false);
 
     var chain = $("r-chain"); chain.innerHTML = "";
     STAGES.forEach(function (name, i) {
-      var d = document.createElement("div"); d.textContent = name;
-      if (inc && inc.stages.indexOf(i) !== -1) d.className = "on";
-      chain.appendChild(d);
+      var d = document.createElement("div"); d.className = "link-stage" + (inc && inc.stages.indexOf(i) !== -1 ? " on" : "");
+      d.innerHTML = "<i></i>"; var s = document.createElement("span"); s.textContent = name; d.appendChild(s); chain.appendChild(d);
     });
 
     var climb = $("r-climb"), cx = $("r-climb-x"); climb.innerHTML = ""; cx.innerHTML = "";
     history.forEach(function (h) {
       var bar = document.createElement("div"); bar.className = "bar";
-      var v = document.createElement("span"); v.textContent = Math.round(h.risk);
-      var fill = document.createElement("i");
-      fill.style.height = Math.max(2, h.risk * 0.62) + "px";
-      fill.style.background = h.risk >= 60 ? "var(--bad)" : h.risk >= 35 ? "var(--warn)" : "var(--info)";
-      bar.appendChild(v); bar.appendChild(fill); climb.appendChild(bar);
+      var v = document.createElement("span"); v.className = "num"; v.textContent = Math.round(h.risk);
+      var f = document.createElement("i"); f.style.height = Math.max(3, h.risk * 0.7) + "px";
+      f.style.background = h.risk >= 70 ? "var(--alarm)" : h.risk >= 40 ? "var(--caution)" : "var(--calm)";
+      bar.appendChild(v); bar.appendChild(f); climb.appendChild(bar);
       var lab = document.createElement("span"); lab.textContent = h.label; lab.title = h.label; cx.appendChild(lab);
     });
 
+    var mit = $("r-mit"); mit.innerHTML = "";
     var m = inc && inc.mitigation;
-    show($("r-mit-wrap"), !!m);
-    if (m) {
-      var rows = [
-        ["Action", m.status === "SUCCESS" ? "Isolation request sent" : "Isolation request " + String(m.status).toLowerCase(), m.status === "SUCCESS" ? "ok-t" : "bad-t"],
-        ["Endpoint", m.isolation_status.replace(/_/g, " ").toLowerCase(), m.isolation_status === "SIMULATED_ISOLATED" ? "ok-t" : ""],
-        ["Target", [m.target_type, m.target_value].filter(Boolean).join(" ") || "–", ""],
-        ["Threat weight", m.threat_weight + " (threshold " + m.threshold + ")", ""]
-      ];
-      var dl = $("r-mit"); dl.innerHTML = "";
-      rows.forEach(function (r) {
-        var dt = document.createElement("dt"); dt.textContent = r[0];
-        var dd = document.createElement("dd"); dd.textContent = r[1]; if (r[2]) dd.className = r[2];
-        dl.appendChild(dt); dl.appendChild(dd);
-      });
+    function row(k, v, cls) {
+      var dt = document.createElement("dt"); dt.textContent = k;
+      var dd = document.createElement("dd"); dd.textContent = v; if (cls) dd.className = cls;
+      mit.appendChild(dt); mit.appendChild(dd);
     }
+    if (m) {
+      var ok = m.status === "SUCCESS";
+      row("Action", ok ? "Isolation requested" : "Isolation " + String(m.status).toLowerCase(), ok ? "good" : "bad");
+      row("Endpoint", String(m.isolation_status).replace(/_/g, " ").toLowerCase(), m.isolation_status === "SIMULATED_ISOLATED" ? "good" : "");
+      row("Target", [m.target_type, m.target_value].filter(Boolean).join(" ") || "–");
+      row("Threat weight", m.threat_weight + " (threshold " + m.threshold + ")");
+    } else row("Status", "Not triggered");
 
     if (inc) {
       $("r-id").textContent = inc.incident_id;
       $("r-open").href = DASHBOARD + "/incidents/" + encodeURIComponent(inc.incident_id);
-      show($("r-open"), true);
-    } else {
-      $("r-id").textContent = "Signals recorded; not yet enough correlated evidence for an incident.";
-      show($("r-open"), false);
-    }
+      show($("r-open-row"), true);
+    } else show($("r-open-row"), false);
+    idle("Last event " + data.injected_through.slice(11, 19));
     return inc;
   }
 
   function resetResultView() {
-    history = []; doneSteps = {}; chainActive = false;
-    show($("result"), false); show($("result-empty"), true);
-    $("day-pill").textContent = "ready";
+    history = []; doneSteps = {}; chainActive = false; shownRisk = 0;
+    $("r-risk").innerHTML = "0<small>/ 100</small>"; $("r-risk").style.color = "";
+    $("r-fill").style.width = "0"; $("r-lane").className = "lane"; $("r-lane").textContent = "No incident yet";
+    ["r-conf", "r-sig", "r-evt"].forEach(function (id) { $(id).textContent = "–"; });
+    $("r-chain").innerHTML = ""; STAGES.forEach(function (name) {
+      var d = document.createElement("div"); d.className = "link-stage"; d.innerHTML = "<i></i>";
+      var s = document.createElement("span"); s.textContent = name; d.appendChild(s); $("r-chain").appendChild(d);
+    });
+    $("r-climb").innerHTML = ""; $("r-climb-x").innerHTML = "";
+    $("r-mit").innerHTML = "<dt>Status</dt><dd>Not triggered</dd>";
+    show($("result-empty"), true); show($("r-open-row"), false); idle("Waiting for the first event");
   }
 
   /* ---------- actions ---------- */
   function handleErr(e) {
     if (e.status === 401) { log("Session expired. Sign in again.", "e"); showSignin(); return; }
-    $("act-err").textContent = "Request failed: " + e.message;
-    show($("act-err"), true);
-    log("Failed: " + e.message, "e");
+    $("act-err").textContent = "That didn't go through: " + e.message + ". Try again, or reset the demo.";
+    show($("act-err"), true); log("Failed: " + e.message, "e");
   }
 
   function inject(payload, label, stepId) {
     show($("act-err"), false);
     payload.user_id = currentUser.user_id;
     renderSteps(stepId);
-    var t0 = startTimer(stepId ? "Sending “" + label + "”" : "Running " + label.toLowerCase());
-    log("Sent: " + label + " as " + currentUser.user_id + " → engine rescoring", "a");
+    var t0 = startTimer("Scoring " + label.toLowerCase());
+    log("Sent " + label.toLowerCase() + " as " + currentUser.user_id, "a");
     return call("POST", "/live-demo/inject", payload).then(function (data) {
       stopTimer();
       var secs = ((Date.now() - t0) / 1000).toFixed(1);
       var inc = renderResult(data, label);
-      if (inc) log("Scored in " + secs + "s: risk " + inc.risk.toFixed(1) + ", confidence " + inc.confidence.toFixed(2) + ", " + inc.triage_lane.replace(/_/g, " "), inc.triage_lane === "AUTO_FLAG" ? "e" : "g");
+      if (inc) log("Scored in " + secs + "s: risk " + inc.risk.toFixed(1) + ", confidence " + inc.confidence.toFixed(2) + ", " + (LANES[inc.triage_lane] || inc.triage_lane), inc.triage_lane === "AUTO_FLAG" ? "e" : "g");
       else log("Scored in " + secs + "s: no incident yet", "g");
       if (inc && inc.mitigation && inc.mitigation.status === "SUCCESS") log("Automated response: " + [inc.mitigation.target_type, inc.mitigation.target_value].filter(Boolean).join(" ") + " isolated (simulated)", "e");
       return data;
@@ -583,76 +611,47 @@ CONSOLE_HTML = r"""<!doctype html>
     if (busy || !currentUser) return Promise.resolve();
     stopRequested = false;
     var auto = indices.length > 1;
-    if (auto) { resetResultView(); show($("stop-btn"), true); }
+    if (auto) { resetResultView(); show($("stop-btn"), true); $("stop-btn").disabled = false; $("stop-btn").textContent = "Stop after this step"; }
     var p = Promise.resolve();
     indices.forEach(function (idx, n) {
       p = p.then(function () {
         if (stopRequested) return;
         var s = STEPS[idx];
-        // Step 1 always opens a fresh attack (a new simulated day); every
-        // other step joins the attack in progress, if there is one.
-        var cont = idx !== 0 && chainActive;
         if (idx === 0 && !auto) { history = []; doneSteps = {}; }
-        return inject({ actions: [s.id], continue_attack: cont }, s.title, s.id).then(function () {
-          chainActive = true; doneSteps[s.id] = true;
-          renderSteps(null); setBusy(false);
-          if (auto && n < indices.length - 1 && !stopRequested) {
-            setBusy(true, "Next step in " + (STEP_DELAY_MS / 1000) + "s");
-            return sleep(STEP_DELAY_MS);
-          }
+        return inject({ actions: [s.id], continue_attack: idx !== 0 && chainActive }, s.title, s.id).then(function () {
+          chainActive = true; doneSteps[s.id] = true; renderSteps(null); setBusy(false);
+          if (auto && n < indices.length - 1 && !stopRequested) { setBusy(true, "Next step in " + (STEP_DELAY_MS / 1000) + "s"); return sleep(STEP_DELAY_MS); }
         });
       });
     });
     return p.catch(handleErr).then(function () {
-      if (auto && stopRequested) log("Stopped by operator.", "a");
+      if (auto && stopRequested) log("Stopped.", "a");
       stopRequested = false; show($("stop-btn"), false); setBusy(false); renderSteps(null);
     });
   }
 
-  $("autoplay-btn").addEventListener("click", function () { runSteps([0, 1, 2, 3, 4]); });
-  $("stop-btn").addEventListener("click", function () { stopRequested = true; $("stop-btn").disabled = true; $("stop-btn").textContent = "Stopping after this step…"; });
-
   function runSeverity(sev, label, doneIds) {
     if (busy || !currentUser) return;
-    resetResultView();
+    if (!(sev === "high" && chainActive)) resetResultView();   // escalating a low attack keeps its history
     inject({ severity: sev }, label, null).then(function () {
       doneIds.forEach(function (id) { doneSteps[id] = true; });
-      chainActive = sev === "low";   // a low attack can be escalated step by step
+      chainActive = true;
     }).catch(handleErr).then(function () { setBusy(false); renderSteps(null); });
   }
+
   $("low-btn").addEventListener("click", function () { runSeverity("low", "Low attack", ["offhours_logon", "usb_connect_foreign"]); });
   $("high-btn").addEventListener("click", function () { runSeverity("high", "High attack", STEPS.map(function (x) { return x.id; })); });
+  $("autoplay-btn").addEventListener("click", function () { runSteps([0, 1, 2, 3, 4]); });
+  $("stop-btn").addEventListener("click", function () { stopRequested = true; $("stop-btn").disabled = true; $("stop-btn").textContent = "Stopping"; });
 
   $("reset-btn").addEventListener("click", function () {
     if (busy) return;
     show($("act-err"), false);
-    setBusy(true, "Restoring clean baseline…");
+    setBusy(true, "Restoring the clean baseline");
+    log("Resetting the demo", "a");
     call("POST", "/live-demo/reset").then(function () {
-      resetResultView();
-      log("Reset: every injected event and live incident removed. Clean baseline restored.", "g");
+      resetResultView(); log("Reset done. Every injected event and incident is gone.", "g");
     }).catch(handleErr).then(function () { setBusy(false); renderSteps(null); });
-  });
-
-  /* ---------- auth ---------- */
-  $("login-form").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var u = $("u").value.trim(), pw = $("p").value;
-    if (!u || !pw) return;
-    var btn = $("login-btn"); btn.disabled = true; btn.textContent = "Signing in…";
-    show($("login-err"), false);
-    call("POST", "/auth/login", { username: u, password: pw }).then(function (data) {
-      $("p").value = "";
-      showConsole(data.account);
-      loadRoster();
-      log("Signed in as " + data.account.username + ".", "g");
-    }, function (e) {
-      $("login-err").textContent = e.status === 401 ? "Wrong username or password." : "Sign-in failed: " + e.message;
-      show($("login-err"), true);
-    }).then(function () { btn.disabled = false; btn.textContent = "Sign in"; });
-  });
-
-  $("logout-btn").addEventListener("click", function () {
-    call("POST", "/auth/logout").catch(function () {}).then(function () { resetResultView(); showSignin(); });
   });
 
   /* ---------- employee picker ---------- */
@@ -660,13 +659,12 @@ CONSOLE_HTML = r"""<!doctype html>
     currentUser = roster.filter(function (r) { return r.user_id === id; })[0] || roster[0];
     var i = roster.indexOf(currentUser);
     $("user-pick").value = currentUser.user_id;
-    $("subj-av").textContent = currentUser.user_id.slice(0, 2);
-    $("subj-name").textContent = currentUser.name.replace(/^User /, "Employee ") + " (" + currentUser.user_id + ")";
-    $("subj-role").textContent = currentUser.role + " \u00b7 " + currentUser.department;
-    $("subj-own").textContent = currentUser.own_pc;
-    $("subj-for").textContent = roster[(i + 9) % roster.length].own_pc;
+    $("subj-name").textContent = "Employee " + currentUser.user_id;
+    $("subj-role").textContent = currentUser.role + " in " + currentUser.department;
+    $("route-own").textContent = currentUser.own_pc;
+    $("route-for").textContent = roster[(i + 9) % roster.length].own_pc;
     resetResultView(); renderSteps(null);
-    if (!quiet) log("Switched to " + currentUser.user_id + ".", "a");
+    if (!quiet) log("Switched to " + currentUser.user_id, "a");
   }
   $("user-pick").addEventListener("change", function () { selectUser($("user-pick").value); });
   function loadRoster() {
@@ -675,22 +673,35 @@ CONSOLE_HTML = r"""<!doctype html>
       var sel = $("user-pick"); sel.innerHTML = "";
       roster.forEach(function (r) {
         var o = document.createElement("option"); o.value = r.user_id;
-        o.textContent = r.user_id + " \u00b7 " + r.role + ", " + r.department;
+        o.textContent = r.user_id + ", " + r.role + " in " + r.department;
         sel.appendChild(o);
       });
       selectUser(d["default"], true);
-    }, function (e) { if (e.status === 401) showSignin(); else log("Could not load employees: " + e.message, "e"); });
+    }, function (e) { if (e.status === 401) showSignin(); else log("Couldn't load employees: " + e.message, "e"); });
   }
 
+  /* ---------- auth ---------- */
+  $("login-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var u = $("u").value.trim(), pw = $("p").value;
+    if (!u || !pw) return;
+    var btn = $("login-btn"); btn.disabled = true; btn.textContent = "Signing in";
+    show($("login-err"), false);
+    call("POST", "/auth/login", { username: u, password: pw }).then(function (data) {
+      $("p").value = ""; showConsole(data.account); loadRoster(); log("Signed in as " + data.account.username, "g");
+    }, function (e) {
+      $("login-err").textContent = e.status === 401 ? "That username or password is wrong." : "Couldn't sign in: " + e.message;
+      show($("login-err"), true);
+    }).then(function () { btn.disabled = false; btn.textContent = "Sign in"; });
+  });
+  $("logout-btn").addEventListener("click", function () {
+    call("POST", "/auth/logout").catch(function () {}).then(function () { resetResultView(); showSignin(); });
+  });
+
   /* ---------- boot ---------- */
-  renderSteps(null);
-  checkHealth();
-  setInterval(checkHealth, 15000);
-  call("GET", "/auth/me").then(function (acc) {
-    showConsole(acc);
-    loadRoster();
-    log("Session restored for " + acc.username + ".", "g");
-  }, function () { showSignin(); });
+  resetResultView(); renderSteps(null); checkHealth(); setInterval(checkHealth, 15000);
+  call("GET", "/auth/me").then(function (acc) { showConsole(acc); loadRoster(); log("Session restored for " + acc.username, "g"); },
+                               function () { showSignin(); });
 })();
 </script>
 </body>

@@ -28,8 +28,9 @@ _auth_router = APIRouter(dependencies=[Depends(get_current_account)])
 
 
 @router.get("/console", response_class=HTMLResponse, include_in_schema=False)
-def console() -> str:
-    return CONSOLE_HTML
+def console() -> HTMLResponse:
+    # no-store: the page is edited between demos; a cached copy would show the old console.
+    return HTMLResponse(CONSOLE_HTML, headers={"Cache-Control": "no-store"})
 
 
 @_auth_router.get("/actions")
