@@ -287,7 +287,6 @@ def _persist_incidents(db: Session, pipeline: Pipeline, config_version: str,
     """Incidents, their signals, evidence graph, narratives. Returns
     incident_id -> signal_id map isn't needed since Signal has no stable id
     of its own outside the DB row; signals are inserted per-incident."""
-    node_ts = {n: d["ts"] for n, d in pipeline.graph.graph.nodes(data=True)} if pipeline.graph else {}
     node_role_signal = {n: d.get("is_signal", False) for n, d in pipeline.graph.graph.nodes(data=True)} if pipeline.graph else {}
 
     # Campaigns must exist before any Incident referencing one via campaign_id
@@ -382,21 +381,30 @@ def _persist_incidents(db: Session, pipeline: Pipeline, config_version: str,
                 template_ids=[],
             ))
 
-    if pipeline.graph is not None:
-        seen_incident_events: dict[str, set[str]] = {}
+    if pipeline.graph is not None and pipeline.incidents:
+        # Walk only the edges touching each incident's own events (via node
+        # adjacency) instead of every edge in the whole graph per incident.
+        # Each edge still goes to the first incident containing both ends.
+        g = pipeline.graph.graph
+        claimed: set[frozenset] = set()
         for inc in pipeline.incidents:
-            seen_incident_events[inc.incident_id] = set(inc.event_ids)
-        for a, b, d in pipeline.graph.graph.edges(data=True):
-            for inc in pipeline.incidents:
-                members = seen_incident_events[inc.incident_id]
-                if a in members and b in members:
+            members = set(inc.event_ids)
+            for a in members:
+                if a not in g:
+                    continue
+                for b, d in g[a].items():
+                    if b not in members:
+                        continue
+                    key = frozenset((a, b))
+                    if key in claimed:
+                        continue
+                    claimed.add(key)
                     db.add(IncidentEdge(
                         incident_id=inc.incident_id, src_event=a, dst_event=b,
                         gap_seconds=int(d.get("gap_seconds", 0)),
                         edge_type=str(d.get("type", "temporal")),
                         weight=float(d.get("weight", 0.0)),
                     ))
-                    break
 
     # This session is autoflush=False (api/db/session.py), so the
     # IncidentEdge rows just added above are invisible to any SELECT until

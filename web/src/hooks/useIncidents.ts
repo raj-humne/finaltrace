@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 
+const LIVE_REFRESH_MS = 4_000;
+
 export interface IncidentQueueFilters {
   lane?: string;
   status?: string;
@@ -21,6 +23,9 @@ export function useIncidents(filters: IncidentQueueFilters = {}) {
       if (error) throw error;
       return data;
     },
+    // Live demo: an incident injected from the attack console must appear on
+    // the projected queue without anyone touching the dashboard.
+    refetchInterval: LIVE_REFRESH_MS,
   });
 }
 
@@ -33,6 +38,7 @@ export function useIncident(incidentId: string | undefined) {
       return data;
     },
     enabled: !!incidentId,
+    refetchInterval: LIVE_REFRESH_MS,
   });
 }
 
@@ -45,5 +51,6 @@ export function useIncidentGraph(incidentId: string | undefined) {
       return data;
     },
     enabled: !!incidentId,
+    refetchInterval: LIVE_REFRESH_MS,
   });
 }

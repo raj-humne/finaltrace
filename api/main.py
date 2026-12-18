@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -23,7 +26,23 @@ from api.routers import (
 )
 from api.settings import settings
 
-app = FastAPI(title="SentinelTrace API", version="1.0.0", openapi_url="/api/v1/openapi.json", docs_url="/docs")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    # Build the live demo's baseline cache in the background at startup, so
+    # the first click on the attack console is as fast as every later one.
+    # Best-effort: a failure here only means the first click pays for it.
+    def _warm() -> None:
+        try:
+            from api.live_demo import warm_up
+            warm_up()
+        except Exception as exc:  # noqa: BLE001
+            print(f"live demo warm-up skipped: {exc}", flush=True)
+    threading.Thread(target=_warm, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="SentinelTrace API", version="1.0.0", openapi_url="/api/v1/openapi.json",
+              docs_url="/docs", lifespan=_lifespan)
 
 app.add_middleware(
     CORSMiddleware,

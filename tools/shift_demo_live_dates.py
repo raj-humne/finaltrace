@@ -73,25 +73,24 @@ def main() -> None:
     if old_max is None:
         raise SystemExit(f"no timestamped rows found under {BACKUP_DIR}")
 
-    now = dt.datetime.now().replace(microsecond=0)
-    # Preserve the original dataset's own gap between its last baseline event
-    # and DEMO_BASE_ANCHOR (2010-03-08 21:47 minus 2010-03-05 19:14) so the
-    # shifted anchor lands the same relative distance past the new max.
-    target_anchor = now
-    old_anchor = dt.datetime(2010, 3, 8, 21, 47, 0)
-    gap = old_anchor - old_max
-    target_max = target_anchor - gap
-    delta = target_max - old_max
+    # Whole days only: a fractional shift would move every employee's
+    # time-of-day habits (and so their learned working window) along with
+    # the dates. The baseline's last day becomes yesterday, so live
+    # injections stamped with the real clock land right after it.
+    yesterday = dt.date.today() - dt.timedelta(days=1)
+    delta = dt.timedelta(days=(yesterday - old_max.date()).days)
 
     print(f"_original max timestamp: {old_max}")
-    print(f"shifting by: {delta}")
-    print(f"new max timestamp: {old_max + delta}  (anchor will be ~{target_anchor})")
+    print(f"shifting by: {delta.days} days")
+    print(f"new max timestamp: {old_max + delta}")
 
     for name in SOURCES:
         _shift_file(BACKUP_DIR / f"{name}.csv", delta)
         shutil.copyfile(BACKUP_DIR / f"{name}.csv", DEMO_RAW_DIR / f"{name}.csv")
+    shutil.rmtree(DEMO_RAW_DIR / "_injected", ignore_errors=True)
 
     print("done - _original and the live copy are both shifted and in sync.")
+    print("reload the database next: python -m api.load_pipeline --raw-dir data/demo_live")
 
 
 if __name__ == "__main__":

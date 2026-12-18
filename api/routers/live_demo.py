@@ -10,7 +10,9 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
 from api.deps import get_current_account, get_db
-from api.live_demo import ACTIONS, UnknownDemoAction, inject_and_rescore, reset_demo_events
+from api.live_demo import (
+    ACTIONS, DEMO_USER_ID, SEVERITIES, UnknownDemoAction, inject_and_rescore, reset_demo_events, roster,
+)
 from api.live_demo_console import CONSOLE_HTML
 from api.schemas.live_demo import LiveDemoInjectRequest, LiveDemoInjectResponse
 
@@ -35,12 +37,24 @@ def list_actions() -> dict[str, list[str]]:
     return {"actions": sorted(ACTIONS)}
 
 
+@_auth_router.get("/users")
+def list_users() -> dict:
+    return {"default": DEMO_USER_ID, "severities": sorted(SEVERITIES), "users": roster()}
+
+
 @_auth_router.post("/inject", response_model=LiveDemoInjectResponse)
 def inject(payload: LiveDemoInjectRequest, db: Session = Depends(get_db)) -> LiveDemoInjectResponse:
-    if not payload.scenario and not payload.actions:
-        raise HTTPException(status_code=400, detail="pass either scenario=true or a non-empty actions list")
+    actions, scenario = payload.actions, payload.scenario
+    if payload.severity:
+        if payload.severity not in SEVERITIES:
+            raise HTTPException(status_code=400, detail=f"severity must be one of {sorted(SEVERITIES)}")
+        actions = SEVERITIES[payload.severity]
+        scenario = actions is None
+    if not scenario and not actions:
+        raise HTTPException(status_code=400, detail="pass a severity, scenario=true, or a non-empty actions list")
     try:
-        result = inject_and_rescore(payload.actions, payload.scenario, db)
+        result = inject_and_rescore(actions, scenario, db, continue_attack=payload.continue_attack,
+                                    user_id=payload.user_id or DEMO_USER_ID)
     except UnknownDemoAction as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return LiveDemoInjectResponse(**result)
