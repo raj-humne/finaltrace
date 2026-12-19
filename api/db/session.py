@@ -27,7 +27,10 @@ else:
     # Hosted Postgres (Supabase's pooler) closes idle connections and caps the
     # number of clients: test each connection before use, recycle often, keep
     # the pool small.
-    _engine_kwargs.update(pool_pre_ping=True, pool_recycle=240, pool_size=3, max_overflow=2)
+    # prepare_threshold=None: required behind Supabase's transaction pooler (port 6543),
+    # which does not support server-side prepared statements.
+    _engine_kwargs.update(pool_pre_ping=True, pool_recycle=240, pool_size=8, max_overflow=4, pool_timeout=15,
+                          connect_args={"prepare_threshold": None})
 
 engine: Engine = create_engine(settings.database_url, **_engine_kwargs)
 
