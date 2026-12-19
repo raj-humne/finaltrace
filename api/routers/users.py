@@ -79,9 +79,21 @@ def list_users(
     db: Session = Depends(get_db),
 ) -> UserListResponse:
     users = db.scalars(select(User).order_by(User.user_id)).all()
+    # Three batched queries instead of three per user: the database may be a network hop away.
+    orgs_by_user: dict[str, list[UserOrg]] = {}
+    for o in db.scalars(select(UserOrg)).all():
+        orgs_by_user.setdefault(o.user_id, []).append(o)
+    scores_by_user: dict[str, list[UserDayScore]] = {}
+    for s in db.scalars(select(UserDayScore).order_by(UserDayScore.user_id, UserDayScore.event_date)).all():
+        scores_by_user.setdefault(s.user_id, []).append(s)
+    open_by_user = dict(db.execute(
+        select(Incident.user_id, func.count()).where(Incident.status != "closed").group_by(Incident.user_id)
+    ).all())
     items: list[UserListItem] = []
     for user in users:
-        org = _current_org(db, user.user_id, user.last_seen)
+        as_of = user.last_seen or dt.date.today()
+        valid = [o for o in orgs_by_user.get(user.user_id, []) if o.valid_to is not None and o.valid_from <= as_of < o.valid_to]
+        org = max(valid, key=lambda o: o.valid_from) if valid else None
         if org is None:
             continue
         if department and org.department != department:
@@ -91,16 +103,12 @@ def list_users(
         if q and q.lower() not in (user.employee_name or "").lower() and q.lower() not in user.user_id.lower():
             continue
 
-        scores = db.scalars(
-            select(UserDayScore).where(UserDayScore.user_id == user.user_id).order_by(UserDayScore.event_date)
-        ).all()
+        scores = scores_by_user.get(user.user_id, [])
         current_risk = scores[-1].risk if scores else 0.0
         if min_risk is not None and current_risk < min_risk:
             continue
         risk_ewma = scores[-1].risk_ewma if scores and scores[-1].risk_ewma is not None else current_risk
-        open_incidents = db.scalar(
-            select(func.count()).select_from(Incident).where(Incident.user_id == user.user_id, Incident.status != "closed")
-        ) or 0
+        open_incidents = open_by_user.get(user.user_id, 0)
         departing_in_days = None
         if user.departure_date:
             departing_in_days = (user.departure_date - user.last_seen).days

@@ -174,24 +174,36 @@ def list_incidents(
         ms = max(i.killchain_stages) if i.killchain_stages else 0
         stage_facets[str(ms)] = stage_facets.get(str(ms), 0) + 1
 
+    page = incidents[:limit]
+
+    # Load everything the rows need in a handful of batched queries. One query per
+    # row (the previous approach) is ~2,500 round trips for a 500-row page, which is
+    # minutes of waiting when the database is a network hop away.
+    ids = [i.incident_id for i in page]
+    user_ids = sorted({i.user_id for i in page})
+    users_by_id = {u.user_id: u for u in db.scalars(select(User).where(User.user_id.in_(user_ids))).all()} if page else {}
+    orgs_by_user: dict[str, list] = {}
+    if page:
+        for o in db.scalars(select(UserOrg).where(UserOrg.user_id.in_(user_ids))).all():
+            orgs_by_user.setdefault(o.user_id, []).append(o)
+    narratives_by_id = {n.incident_id: n for n in db.scalars(select(Narrative).where(Narrative.incident_id.in_(ids))).all()} if page else {}
+    top_attr_by_incident: dict[str, Attribution] = {}
+    if page:
+        for a in db.scalars(select(Attribution).where(Attribution.incident_id.in_(ids)).order_by(Attribution.rank.asc())).all():
+            top_attr_by_incident.setdefault(a.incident_id, a)
+    signal_ids = sorted({a.signal_id for a in top_attr_by_incident.values()})
+    signals_by_id = {s.signal_id: s for s in db.scalars(select(Signal).where(Signal.signal_id.in_(signal_ids))).all()} if signal_ids else {}
+
     items: list[IncidentListItem] = []
-    for incident in incidents[:limit]:
-        user = db.get(User, incident.user_id)
-        org = db.scalar(
-            select(UserOrg)
-            .where(UserOrg.user_id == incident.user_id, UserOrg.valid_from <= incident.window_start.date())
-            .order_by(UserOrg.valid_from.desc())
-        )
-        narrative = db.get(Narrative, incident.incident_id)
-        top_attr = db.scalar(
-            select(Attribution)
-            .where(Attribution.incident_id == incident.incident_id)
-            .order_by(Attribution.rank.asc())
-            .limit(1)
-        )
+    for incident in page:
+        user = users_by_id.get(incident.user_id)
+        valid = [o for o in orgs_by_user.get(incident.user_id, []) if o.valid_from <= incident.window_start.date()]
+        org = max(valid, key=lambda o: o.valid_from) if valid else None
+        narrative = narratives_by_id.get(incident.incident_id)
+        top_attr = top_attr_by_incident.get(incident.incident_id)
         top_signal = None
         if top_attr is not None:
-            sig = db.get(Signal, top_attr.signal_id)
+            sig = signals_by_id.get(top_attr.signal_id)
             if sig is not None:
                 top_signal = {"rule_id": sig.rule_id, "delta": top_attr.delta}
 
