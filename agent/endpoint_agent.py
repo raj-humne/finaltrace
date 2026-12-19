@@ -191,6 +191,18 @@ class Api:
         self._post("/api/v1/auth/login", {"username": self.username, "password": self.password})
         self.logged_in = True
 
+    def report_devices(self, names: list[str]) -> dict:
+        path = "/api/v1/live-demo/endpoint-devices"
+        try:
+            if not self.logged_in:
+                self.login()
+            return self._post(path, {"devices": names})
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                self.login()
+                return self._post(path, {"devices": names})
+            raise
+
     def send(self, events: list[dict], user: str, pc_role: str) -> dict:
         payload = {"user_id": user, "pc_role": pc_role,
                    "events": [{**{k: v for k, v in e.items() if k != "drive"}, "device": e.get("drive", ""), "via": "agent"}
@@ -243,7 +255,13 @@ def main(argv: list[str] | None = None) -> int:
         while True:
             events = []
             if time.monotonic() >= next_dev_poll:        # PowerShell query is ~1 s on an old laptop: poll it less often
-                events += watcher.step_devices(list_usb_devices())
+                found = list_usb_devices()
+                events += watcher.step_devices(found)
+                if api is not None and found is not None:    # let a hosted server list this laptop's devices
+                    try:
+                        api.report_devices(sorted(found.values()))
+                    except (urllib.error.URLError, OSError) as exc:
+                        print(f"  could not report devices ({exc})")
                 next_dev_poll = time.monotonic() + max(args.interval, 4.0)
             visible = {root: scan_files(root) for root in list_removable_drives()}
             events += watcher.step(visible, time.monotonic())

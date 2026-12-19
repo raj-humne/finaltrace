@@ -54,15 +54,31 @@ def _log_activity(events: list[dict], who: "ld.Who", now: dt.datetime, account: 
 _DEV_CACHE: dict = {"t": 0.0, "devs": {}}
 
 
+_AGENT_DEVS: dict = {"t": 0.0, "devs": []}
+AGENT_REPORT_TTL = 15.0      # seconds a laptop agent's device report stays valid
+
+
+def report_agent_devices(devices: list) -> list[str]:
+    """A laptop agent tells the server which USB devices it can see. This is how a
+    hosted server (which has no USB port of its own) learns about the employee's
+    phone. Names only; the report expires if the agent stops sending."""
+    names = sorted({str(d).strip()[:80] for d in (devices or []) if str(d).strip()})[:20]
+    _AGENT_DEVS.update(t=time.monotonic(), devs=names)
+    return names
+
+
 def connected_devices(max_age: float = 3.0) -> list[str]:
-    """Names of USB storage-like devices (pen drives, phones in file-transfer mode)
-    currently connected to the machine running the API. Cached briefly: the
-    Windows query takes about a second."""
+    """USB storage-like devices (pen drives, phones in file-transfer mode): those
+    the server's own machine sees, plus whatever a laptop agent reported in the
+    last AGENT_REPORT_TTL seconds. Local query cached briefly: it takes ~1 s."""
     if time.monotonic() - _DEV_CACHE["t"] > max_age:
         from agent.endpoint_agent import list_usb_devices
         devs = list_usb_devices()
         _DEV_CACHE.update(t=time.monotonic(), devs=devs or {})
-    return sorted(set(_DEV_CACHE["devs"].values()))
+    names = set(_DEV_CACHE["devs"].values())
+    if time.monotonic() - _AGENT_DEVS["t"] <= AGENT_REPORT_TTL:
+        names |= set(_AGENT_DEVS["devs"])
+    return sorted(names)
 
 
 def _ts(raw: str | None, now: dt.datetime) -> dt.datetime:

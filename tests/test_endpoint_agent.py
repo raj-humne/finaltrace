@@ -196,3 +196,18 @@ def test_portal_external_link_visit_is_recorded_and_scored_as_a_web_event(auth_c
     assert "pastebin.com" in (live_demo.INJECTED_DIR / "http.csv").read_text(encoding="utf-8")
     act = auth_client.get(f"{API}/live-demo/endpoint-status?user_id=AA0000").json()["activity"]
     assert act[0]["kind"] == "web_visit" and act[0]["domain"] == "pastebin.com"
+
+
+def test_agent_reported_devices_are_listed_by_a_server_with_no_usb_port(auth_client, monkeypatch):
+    """A hosted server cannot see the employee's phone; the laptop agent tells it."""
+    import time
+
+    from api import live_demo_endpoint as ep
+    monkeypatch.setattr(ep, "_DEV_CACHE", {"t": 1e18, "devs": {}})         # the server itself sees nothing
+    monkeypatch.setattr(ep, "_AGENT_DEVS", {"t": 0.0, "devs": []})
+    assert auth_client.get(f"{API}/live-demo/endpoint-devices").json() == {"devices": []}
+    r = auth_client.post(f"{API}/live-demo/endpoint-devices", json={"devices": ["Redmi 13C 5G", " ", "Redmi 13C 5G"]})
+    assert r.status_code == 200 and r.json() == {"devices": ["Redmi 13C 5G"]}
+    assert auth_client.get(f"{API}/live-demo/endpoint-devices").json() == {"devices": ["Redmi 13C 5G"]}
+    monkeypatch.setitem(ep._AGENT_DEVS, "t", time.monotonic() - ep.AGENT_REPORT_TTL - 1)   # agent went quiet
+    assert auth_client.get(f"{API}/live-demo/endpoint-devices").json() == {"devices": []}

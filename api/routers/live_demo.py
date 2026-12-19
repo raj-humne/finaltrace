@@ -118,6 +118,14 @@ def endpoint_devices() -> dict:
     return {"devices": connected_devices()}
 
 
+@_auth_router.post("/endpoint-devices")
+def report_endpoint_devices(payload: dict) -> dict:
+    """The laptop agent reports the USB devices it sees, so a hosted server can list them."""
+    from api.live_demo_endpoint import connected_devices, report_agent_devices
+    report_agent_devices(list(payload.get("devices") or []))
+    return {"devices": connected_devices()}
+
+
 @_auth_router.post("/reset", status_code=204)
 def reset(db: Session = Depends(get_db)) -> None:
     reset_demo_events(db)
