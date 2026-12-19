@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Upload test</title>
+<style>body{font:14px system-ui,sans-serif;margin:24px}#zone{border:2px dashed #888;padding:40px;margin:16px 0}</style></head>
+<body>
+<h1>Upload test</h1>
+<p>A line appears below only if the page actually received the file.</p>
+<input type="file" id="pick" multiple>
+<p><button id="detached" type="button">Upload with a detached input</button></p>
+<div id="zone">Drop files here</div>
+<ul id="log"></ul>
+<script>
+  function show(how, files) {
+    for (const f of files) {
+      const li = document.createElement("li");
+      li.textContent = how + " received: " + f.name + " (" + f.size + " bytes)";
+      document.getElementById("log").appendChild(li);
+    }
+  }
+  document.getElementById("pick").addEventListener("change", (e) => show("input", e.target.files));
+  document.getElementById("detached").addEventListener("click", () => {
+    const i = document.createElement("input");
+    i.type = "file";
+    i.addEventListener("change", () => show("detached input", i.files));
+    i.click();
+  });
+  const zone = document.getElementById("zone");
+  zone.addEventListener("dragover", (e) => e.preventDefault());
+  zone.addEventListener("drop", (e) => { e.preventDefault(); show("drop", e.dataTransfer.files); });
+</script>
+</body>
+</html>

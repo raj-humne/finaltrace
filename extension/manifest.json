@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "SentinelTrace Upload Guard",
+  "version": "1.0.0",
+  "description": "Blocks registered secret files from being uploaded. Only names, sizes and SHA-256 hashes leave the browser.",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "https://web-rho-inky-22.vercel.app/*",
+    "https://sentineltrace-api.onrender.com/*"
+  ],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["lib/sha256.js", "lib/decision.js", "content.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["page-hook.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    }
+  ]
+}

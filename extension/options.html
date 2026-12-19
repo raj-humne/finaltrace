@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SentinelTrace Upload Guard options</title>
+<style>body{font:14px system-ui,sans-serif;max-width:520px;margin:24px auto;padding:0 16px}label{display:block;margin:12px 0 4px;font-weight:600}input{width:100%;padding:6px;box-sizing:border-box}button{margin-top:16px;padding:8px 18px}</style>
+</head>
+<body>
+<h1>Upload Guard</h1>
+<form id="f">
+  <label for="apiBase">API base URL</label><input id="apiBase" type="url" required>
+  <label for="userId">Employee ID</label><input id="userId" required maxlength="32">
+  <label for="maxHashMB">Hash files up to (MB); larger files are checked by name only</label><input id="maxHashMB" type="number" min="1" max="1024" required>
+  <button type="submit">Save</button>
+</form>
+<p id="status" role="status"></p>
+<p><a id="signin" target="_blank" rel="noreferrer">Sign in on the API origin</a></p>
+<script src="options.js"></script>
+</body>
+</html>
