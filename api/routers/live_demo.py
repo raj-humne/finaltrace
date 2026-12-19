@@ -126,6 +126,44 @@ def report_endpoint_devices(payload: dict) -> dict:
     return {"devices": connected_devices()}
 
 
+@_auth_router.get("/lane")
+def lane(user_id: str = DEMO_USER_ID) -> dict:
+    """An employee's current live triage lane. The mail gateway and DNS filter read this
+    to tighten (never loosen) their policy for risky users."""
+    from api.live_demo_endpoint import current_lane
+    try:
+        return current_lane(user_id)
+    except UnknownDemoAction as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@_auth_router.post("/check-files")
+def check_files(payload: dict) -> dict:
+    """Allow/block per file, from names + SHA-256 hashes only (never contents). Used by the
+    browser extension before a file leaves the browser."""
+    from engine.protect import load_policy
+    files = payload.get("files")
+    if not isinstance(files, list) or not files or len(files) > 200:
+        raise HTTPException(status_code=400, detail="files must be a list of 1-200 {name, sha256} objects")
+    policy = load_policy()
+    out = []
+    for f in files:
+        if not isinstance(f, dict) or not isinstance(f.get("name"), str) or not f["name"]:
+            raise HTTPException(status_code=400, detail="each file needs a name")
+        h = f.get("sha256")
+        out.append(policy.decide(f["name"], h if isinstance(h, str) else None).as_dict())
+    return {"decisions": out}
+
+
+@_auth_router.get("/protected-hashes")
+def protected_hashes() -> dict:
+    """The registered secret-file hashes and name patterns, so the browser extension can keep
+    blocking secret files even if this API is unreachable. Hashes and patterns only."""
+    from engine.protect import load_policy
+    policy = load_policy()
+    return {"hashes": sorted(policy.hashes), "name_patterns": list(policy.name_patterns)}
+
+
 @_auth_router.post("/reset", status_code=204)
 def reset(db: Session = Depends(get_db)) -> None:
     reset_demo_events(db)

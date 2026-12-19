@@ -1,0 +1,54 @@
+# Prevention policy. Data, not code. Read by engine/protect/policy.py.
+# Content-blind: only names, sizes, SHA-256 hashes and domains are ever evaluated.
+
+# Secret files are blocked unconditionally, whatever the user's risk. The hash is
+# the real control (renaming does not change it); the name patterns are a fallback
+# for callers that cannot hash. Hashes are of the synthetic demo files in
+# data/demo_files/ (regenerate with tools/make_demo_files.py).
+secret_files:
+  hashes:
+    client_database_export: 38ec64637b11b302abc7b588d7001646c4bb9e01bb63e90acc6f99cee503bbfb
+    product_roadmap_2027: 01c3bfcb72d9dfd2b6ba4b655b7fd85e17476e4d50137bb2af0c963f47586d70
+    signing_keys_backup: 06af0a85199474a1f5faf0a0b55fef388ca2110422e7b62fa145bdbcdf61f833
+  name_patterns:
+    - "client_database*"
+    - "product_roadmap*"
+    - "signing_keys*"
+
+# Addresses on these domains are internal; anything else is an external recipient.
+internal_domains:
+  - dtaa.com
+
+# Sender address -> demo employee id. Unlisted "<ID>@dtaa.com" senders map to <ID>.
+sender_map:
+  employee1@dtaa.com: BA0001
+  employee2@dtaa.com: CA0002
+
+# DNS client IP -> demo employee id (the resolver cannot see accounts, only addresses).
+client_ip_map:
+  127.0.0.1: AA0000
+
+# Lane-aware tightening applies only to NON-secret traffic.
+smtp:
+  host: 127.0.0.1
+  port: 2525
+  mailbox_dir: data/demo_mailbox         # accepted mail is stored here (demo relay)
+  hold_external_lanes: [AUTO_FLAG]       # external mail from these lanes is held (rejected, 450)
+  log_external_lanes: [ANALYST_REVIEW]   # allowed, but recorded
+
+dns:
+  host: 127.0.0.1
+  port: 5353
+  upstream: 1.1.1.1
+  upstream_port: 53
+  sinkhole_ip: 0.0.0.0
+  # category names come from config/domain_categories.yaml
+  blocked_categories_by_lane:
+    MONITOR: []
+    SUPPRESSED: []
+    ANALYST_REVIEW: [leak_platform]
+    AUTO_FLAG: [leak_platform, cloud_storage]
+  tunnelling:
+    min_queries: 8            # queries to one registered domain from one client ...
+    min_label_length: 25      # ... with a subdomain label at least this long ...
+    min_entropy_bits: 3.5     # ... and Shannon entropy (bits/char) at least this high

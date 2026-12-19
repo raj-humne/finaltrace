@@ -22,8 +22,9 @@ from sqlalchemy.orm import Session
 
 from api import live_demo as ld
 from engine.core.config import Config, load_config
+from engine.protect import Policy, load_policy
 
-KINDS = ("usb_connect", "usb_disconnect", "file_copy", "logon", "web_visit")
+KINDS = ("usb_connect", "usb_disconnect", "file_copy", "logon", "web_visit", "email_send")
 MAX_EVENTS = 500
 MAX_FUTURE = dt.timedelta(seconds=90)    # an agent clock a little ahead is tolerated, not a day ahead
 
@@ -48,7 +49,10 @@ def _log_activity(events: list[dict], who: "ld.Who", now: dt.datetime, account: 
             fh.write(json.dumps({"ts": ld._fmt(ts), "kind": ev["kind"], "device": str(ev.get("device") or "")[:80],
                                  "via": str(ev.get("via") or "agent")[:20], "user": who.user,
                                  "account": account[:64],
-                                 "domain": (urlparse(str(ev.get("url") or "")).hostname or "") if ev["kind"] == "web_visit" else "", "files": files}) + "\n")
+                                 "domain": (urlparse(str(ev.get("url") or "")).hostname or "") if ev["kind"] == "web_visit" else "", "files": files,
+                                 "blocked": ev.get("_blocked", []),
+                                 "recipients": len(ev.get("to") or []) + len(ev.get("cc") or []) + len(ev.get("bcc") or []) if ev["kind"] == "email_send" else 0,
+                                 "external": bool(ev.get("external")) if ev["kind"] == "email_send" else False}) + "\n")
 
 
 _DEV_CACHE: dict = {"t": 0.0, "devs": {}}
@@ -114,6 +118,14 @@ def build_rows(events: list[dict], who: "ld.Who", pc_role: str, now: dt.datetime
             by_source["device"].append({
                 "id": f"{{D-{seq['D']:07d}}}", "date": ld._fmt(ts), "user": who.user, "pc": pc,
                 "activity": "Connect" if kind == "usb_connect" else "Disconnect"})
+        elif kind == "email_send":
+            seq["E"] += 1
+            sizes = [x for x in (ev.get("sizes") or []) if isinstance(x, int)]
+            by_source["email"].append({
+                "id": f"{{E-{seq['E']:07d}}}", "date": ld._fmt(ts), "user": who.user, "pc": pc,
+                "to": ";".join(ev.get("to") or []), "cc": ";".join(ev.get("cc") or []),
+                "bcc": ";".join(ev.get("bcc") or []), "from": str(ev.get("from") or f"{who.user}@dtaa.com"),
+                "size": int(ev.get("size") or sum(sizes) or 0), "attachments": len(ev.get("filenames") or []), "content": ""})
         elif kind == "web_visit":
             url = str(ev.get("url") or "").strip()
             if not url.lower().startswith(("http://", "https://")) or len(url) > 500 or not urlparse(url).hostname:
@@ -136,6 +148,45 @@ def build_rows(events: list[dict], who: "ld.Who", pc_role: str, now: dt.datetime
     return by_source, last
 
 
+ENFORCED_VIA = ("portal", "smtp", "extension")     # exits where we can still stop the action; "agent" only reports facts
+
+
+def _clean_hashes(ev: dict) -> list[str | None]:
+    names = ev.get("filenames") or []
+    raw = ev.get("hashes") or []
+    out: list[str | None] = []
+    for i in range(len(names)):
+        h = raw[i] if i < len(raw) else None
+        out.append(h.lower() if isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdefABCDEF" for c in h) else None)
+    return out
+
+
+def apply_policy(events: list[dict], policy: Policy | None = None) -> list[dict]:
+    """Run the secret-file policy over file-carrying events that came through an exit
+    we control. Blocked attempts stay in `events` (they are still evidence for the
+    detection engine); each blocked file gets a reason, recorded on the event as
+    `_blocked` and written to the activity log. Returns the flat list of blocks."""
+    policy = policy or load_policy()
+    blocks: list[dict] = []
+    for ev in events:
+        if ev.get("kind") not in ("file_copy", "email_send") or str(ev.get("via") or "agent") not in ENFORCED_VIA:
+            continue
+        names = [str(n) for n in (ev.get("filenames") or [])]
+        decisions = policy.decide_all(zip(names, _clean_hashes(ev)))
+        ev["_blocked"] = [{"name": d.name, "reason": d.reason, "rule": d.rule} for d in decisions if not d.allowed]
+        blocks += [{**b, "via": str(ev.get("via")), "kind": ev["kind"]} for b in ev["_blocked"]]
+    return blocks
+
+
+def current_lane(user_id: str) -> dict:
+    """The employee's current live lane (what lane-aware tightening reads)."""
+    ld._who(user_id)
+    best = max(ld._LIVE_INCIDENTS.get(user_id, []), key=lambda i: i.risk, default=None)
+    if best is None:
+        return {"user_id": user_id, "lane": "MONITOR", "risk": 0.0, "confidence": 0.0}
+    return {"user_id": user_id, "lane": best.triage_lane, "risk": round(best.risk, 1), "confidence": round(best.confidence, 2)}
+
+
 def ingest(events: list[dict], user_id: str, pc_role: str, db: Session,
            cfg: Config | None = None, now: dt.datetime | None = None, account: str = "") -> dict:
     if not events:
@@ -147,6 +198,7 @@ def ingest(events: list[dict], user_id: str, pc_role: str, db: Session,
     cfg = cfg or load_config()
     now = now or ld.demo_now()
     who = ld._who(user_id)             # UnknownDemoAction if the employee is not in the dataset
+    blocked = apply_policy(events)
     with ld._LOCK:
         seq = ld._next_ids()
         by_source, last_ts = build_rows(events, who, pc_role, now, seq)
@@ -163,6 +215,7 @@ def ingest(events: list[dict], user_id: str, pc_role: str, db: Session,
         "user_id": user_id,
         "accepted": len(events),
         "source": "endpoint_agent",
+        "blocked": blocked,
         "injected_through": last_ts.isoformat(),
         "incidents_today": [
             {"incident_id": i.incident_id, "risk": round(i.risk, 1), "confidence": round(i.confidence, 2),
