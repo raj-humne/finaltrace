@@ -339,3 +339,30 @@ reported number.
 - The mitigation remediation endpoint is a mock.
 - Detection is a triage aid. A flag is a reason for human review, not a
   finding of wrongdoing.
+
+---
+
+## 15. Prevention layer
+
+Detection says something looks wrong. The prevention layer tries to stop it at
+the exit. Full detail: `docs/13-PREVENTION.md`.
+
+The rule: **secret files are blocked in every lane**. Lanes only tighten
+non-secret traffic. A file is secret if its SHA-256 is registered in
+`config/protection.yaml`, or its name matches a pattern there. The policy code
+(`engine/protect/policy.py`) sees names, sizes, hashes and domains, never file
+contents.
+
+| Exit | What is blocked | How | Honest limits |
+|---|---|---|---|
+| Portal share | Secret files | Hash and name pattern | A monitored demo of the share action; the browser cannot write to a phone. Files over 25 MB, or with no browser hashing available, are checked by name only. |
+| Email, SMTP gateway | Secret attachments; external mail from `AUTO_FLAG` users is held | Hash, pattern, lane | Covers only mail sent through the gateway. |
+| Web uploads, browser extension | Secret files chosen for upload | Hash and pattern | Covers only browsers where it is installed. Files above its size cap are checked by name only. |
+| Domains, private DNS | Leak platforms (`ANALYST_REVIEW` and `AUTO_FLAG`); cloud storage (`AUTO_FLAG`) | Domain category and lane | DNS sees domains only, not files. |
+| USB | Nothing | **Not built** | Blocking needs agent-level enforcement. The agent reports USB copies as facts after they happen. |
+
+Renaming a file does not get past the hash check. A renamed file with no hash is
+caught only if it still matches a name pattern. An edited or archived copy has a
+new hash.
+
+Run `python tools/demo_prevention.py` for a before/after table of the same attack with and without prevention. The browser extension has not yet been tried in a real browser.
