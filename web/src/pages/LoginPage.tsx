@@ -190,7 +190,7 @@ export function LoginPage() {
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     className="rounded-md border border-white/10 bg-black/40 px-3 py-2 text-sm text-[#FBFBFB] outline-none transition-colors placeholder:text-[#716969] focus-visible:border-[#BCABAE] focus-visible:bg-black/60"
-                    placeholder="priya.s"
+                    placeholder="Username"
                     required
                   />
                 </div>
@@ -241,10 +241,6 @@ export function LoginPage() {
                   {submitting ? "Processing…" : tab === "signin" ? "Sign in" : "Create Account"}
                 </button>
               </form>
-
-              <p className="mt-5 text-center text-xs text-[#BCABAE]/70">
-                Demo: <span className="text-[#FBFBFB] font-mono">priya.s</span> / <span className="text-[#FBFBFB] font-mono">analyst-demo-pw</span>
-              </p>
             </div>
           </div>
         </main>
