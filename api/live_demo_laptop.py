@@ -62,9 +62,18 @@ LAPTOP_HTML = r"""<!doctype html>
   .dev { display:flex; align-items:center; gap:10px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; margin-bottom:8px; cursor:pointer; }
   .dev input { margin:0; }
   .dev.sel { border-color:var(--brand); background:var(--brand-soft); }
-  .drop { border:2px dashed var(--line); border-radius:12px; padding:26px; text-align:center; color:var(--muted); cursor:pointer; }
+  .drop { display:block; margin-top:8px; border:2px dashed var(--line); border-radius:12px; padding:26px; text-align:center; color:var(--muted); cursor:pointer; }
   .drop:hover, .drop.over { border-color:var(--brand); color:var(--brand); }
-  .done { background:var(--ok-soft); border:1px solid var(--ok); border-radius:12px; padding:16px 18px; margin-top:16px; }
+  .done { background:var(--surface); border:1px solid var(--line); border-left:4px solid var(--ok); border-radius:12px; padding:18px 20px; margin-top:16px; }
+  .tick { flex:none; width:34px; height:34px; border-radius:50%; background:var(--ok); color:#fff; display:grid; place-items:center; font-weight:700; font-size:17px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:16px 0 12px; }
+  .stat { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  .stat b { display:block; font-size:19px; line-height:1.3; } .stat small { color:var(--muted); }
+  .sumbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:12px 0 6px; }
+  .chip { background:var(--brand-soft); color:var(--brand); border-radius:999px; padding:3px 11px; font-size:12.5px; font-weight:600; }
+  .scroll { max-height:240px; overflow:auto; border:1px solid var(--line); border-radius:10px; margin-top:8px; }
+  .scroll table { margin:0; } .scroll th { position:sticky; top:0; background:var(--surface); }
+  .scroll td:last-child, .scroll th:last-child { white-space:nowrap; }
   .err { color:var(--bad); font-size:13px; margin-top:8px; }
   .login { max-width:380px; margin:12vh auto; }
   .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
@@ -122,7 +131,12 @@ LAPTOP_HTML = r"""<!doctype html>
         <div class="card" style="margin-top:18px">
           <h2>1. Files</h2>
           <label class="drop" id="drop" for="pick">Click to choose files, or drop them here<input id="pick" type="file" multiple class="hidden"></label>
-          <table style="margin-top:12px" id="ft" class="hidden"><thead><tr><th>Name</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody id="files"></tbody></table>
+          <div id="ft" class="hidden">
+            <div class="sumbar"><b id="picksum"></b><span id="pickchips" class="sumbar" style="margin:0"></span>
+              <button type="button" class="linkbtn" id="picktoggle" style="margin-left:auto"></button>
+              <button type="button" class="linkbtn" id="pickclear">Clear all</button></div>
+            <div class="scroll hidden" id="pickscroll"><table><thead><tr><th>Name</th><th>Type</th><th>Size</th><th></th></tr></thead><tbody id="files"></tbody></table></div>
+          </div>
         </div>
         <div class="card" style="margin-top:16px">
           <h2>2. Send to</h2>
@@ -132,9 +146,12 @@ LAPTOP_HTML = r"""<!doctype html>
         <div class="row" style="margin-top:16px"><button class="btn" id="send" disabled>Send</button><span class="sub" id="hint">Choose files and a device.</span></div>
         <div class="err hidden" id="senderr" role="alert"></div>
         <div class="done hidden" id="done" aria-live="polite">
-          <b id="done-title"></b>
-          <table style="margin-top:10px"><thead><tr><th>File</th><th>Type</th><th>Size</th></tr></thead><tbody id="done-rows"></tbody></table>
-          <div class="sub" id="done-meta" style="margin-top:10px"></div>
+          <div class="row" style="flex-wrap:nowrap"><div class="tick" aria-hidden="true">&#10003;</div>
+            <div><b id="done-title" style="font-size:16px"></b><div class="sub" id="done-meta"></div></div></div>
+          <div class="stats" id="done-stats"></div>
+          <div class="sumbar" id="done-types"></div>
+          <button type="button" class="linkbtn" id="done-toggle"></button>
+          <div class="scroll hidden" id="done-scroll"><table><thead><tr><th>File</th><th>Type</th><th>Size</th></tr></thead><tbody id="done-rows"></tbody></table></div>
         </div>
       </section>
     </div>
@@ -167,6 +184,15 @@ LAPTOP_HTML = r"""<!doctype html>
   document.querySelectorAll("aside [data-v]").forEach(function (b) { b.addEventListener("click", function () { view(b.getAttribute("data-v")); }); });
   $("goshare").addEventListener("click", function () { view("share"); });
 
+  function plural(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
+  function sumOf(files) { return files.reduce(function (a, f) { return a + (f.size || 0); }, 0); }
+  function chips(box, files) {
+    var by = {}; files.forEach(function (f) { var e = ext(f.name); by[e] = (by[e] || 0) + 1; });
+    box.textContent = "";
+    Object.keys(by).sort(function (a, b) { return by[b] - by[a]; }).slice(0, 6).forEach(function (e) {
+      var c = document.createElement("span"); c.className = "chip"; c.textContent = e + " x " + by[e]; box.appendChild(c); });
+  }
+  var pickOpen = false;
   function renderPicked() {
     var tb = $("files"); tb.textContent = "";
     picked.forEach(function (f, i) {
@@ -174,8 +200,16 @@ LAPTOP_HTML = r"""<!doctype html>
       var c = document.createElement("td"), x = document.createElement("button"); x.className = "linkbtn"; x.textContent = "Remove"; x.setAttribute("aria-label", "Remove " + f.name);
       x.addEventListener("click", function () { picked.splice(i, 1); renderPicked(); }); c.appendChild(x); tr.appendChild(c); tb.appendChild(tr);
     });
+    $("picksum").textContent = plural(picked.length, "file") + ", " + fmtSize(sumOf(picked));
+    chips($("pickchips"), picked);
+    if (picked.length <= 4) pickOpen = true;
+    $("pickscroll").classList.toggle("hidden", !pickOpen);
+    $("picktoggle").textContent = pickOpen ? "Hide list" : "Show all " + picked.length;
+    $("picktoggle").classList.toggle("hidden", picked.length <= 4);
     $("ft").classList.toggle("hidden", !picked.length); refreshSend();
   }
+  $("picktoggle").addEventListener("click", function () { pickOpen = !pickOpen; renderPicked(); });
+  $("pickclear").addEventListener("click", function () { picked = []; pickOpen = false; renderPicked(); });
   function addFiles(list) { Array.prototype.forEach.call(list, function (f) { picked.push({ name: f.name, size: f.size }); }); renderPicked(); }
   $("pick").addEventListener("change", function (e) { addFiles(e.target.files); e.target.value = ""; });
   var drop = $("drop");
@@ -207,10 +241,18 @@ LAPTOP_HTML = r"""<!doctype html>
       .then(function () {
         var rows = $("done-rows"); rows.textContent = "";
         files.forEach(function (f) { var tr = document.createElement("tr"); tr.appendChild(td(f.name)); tr.appendChild(td(ext(f.name))); tr.appendChild(td(fmtSize(f.size))); rows.appendChild(tr); });
-        var total = files.reduce(function (a, f) { return a + f.size; }, 0);
-        $("done-title").textContent = files.length + " file" + (files.length === 1 ? "" : "s") + " sent to " + dev;
-        $("done-meta").textContent = "Total " + fmtSize(total) + ". Sent " + new Date().toLocaleString() + " by " + $("name").textContent + ".";
-        $("done").classList.remove("hidden"); picked = []; renderPicked(); poll();
+        var total = sumOf(files), now = new Date();
+        $("done-title").textContent = plural(files.length, "file") + " sent to " + dev;
+        $("done-meta").textContent = "Sent by " + $("name").textContent + " at " + now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " on " + now.toLocaleDateString();
+        var st = $("done-stats"); st.textContent = "";
+        [[String(files.length), "Files"], [fmtSize(total), "Total size"], [dev, "Device"]].forEach(function (p) {
+          var d = document.createElement("div"), b = document.createElement("b"), s = document.createElement("small");
+          d.className = "stat"; b.textContent = p[0]; s.textContent = p[1]; d.appendChild(b); d.appendChild(s); st.appendChild(d); });
+        chips($("done-types"), files);
+        var open = files.length <= 4, tg = $("done-toggle"), sc = $("done-scroll");
+        function paintToggle() { sc.classList.toggle("hidden", !open); tg.textContent = open ? "Hide file list" : "Show all " + files.length + " files"; }
+        tg.classList.toggle("hidden", files.length <= 4); tg.onclick = function () { open = !open; paintToggle(); }; paintToggle();
+        $("done").classList.remove("hidden"); picked = []; pickOpen = false; renderPicked(); poll();
       }).catch(function (e) { $("senderr").textContent = "Couldn't send: " + e.message; $("senderr").classList.remove("hidden"); refreshSend(); });
   });
 
