@@ -21,3 +21,4 @@ agent/*.local.env
 
 # live-demo runtime state (rows injected by the console, agent or portal)
 data/demo_live/_injected/
+data/demo_mailbox/
