@@ -23,6 +23,12 @@ if _is_sqlite:
     # readers/writers wait instead of erroring.
     _engine_kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
 
+else:
+    # Hosted Postgres (Supabase's pooler) closes idle connections and caps the
+    # number of clients: test each connection before use, recycle often, keep
+    # the pool small.
+    _engine_kwargs.update(pool_pre_ping=True, pool_recycle=240, pool_size=3, max_overflow=2)
+
 engine: Engine = create_engine(settings.database_url, **_engine_kwargs)
 
 
