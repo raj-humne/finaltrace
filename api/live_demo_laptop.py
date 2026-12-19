@@ -65,6 +65,7 @@ LAPTOP_HTML = r"""<!doctype html>
   .drop { display:block; margin-top:8px; border:2px dashed var(--line); border-radius:12px; padding:26px; text-align:center; color:var(--muted); cursor:pointer; }
   .drop:hover, .drop.over { border-color:var(--brand); color:var(--brand); }
   .done { background:var(--surface); border:1px solid var(--line); border-left:4px solid var(--ok); border-radius:12px; padding:18px 20px; margin-top:16px; }
+  .blocked { margin-top:12px; padding:12px 14px; border:1px solid var(--bad); border-radius:10px; color:var(--bad); font-size:13.5px; word-break:break-word; }
   .tick { flex:none; width:34px; height:34px; border-radius:50%; background:var(--ok); color:#fff; display:grid; place-items:center; font-weight:700; font-size:17px; }
   .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; margin:16px 0 12px; }
   .stat { background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
@@ -148,6 +149,7 @@ LAPTOP_HTML = r"""<!doctype html>
         <div class="done hidden" id="done" aria-live="polite">
           <div class="row" style="flex-wrap:nowrap"><div class="tick" aria-hidden="true">&#10003;</div>
             <div><b id="done-title" style="font-size:16px"></b><div class="sub" id="done-meta"></div></div></div>
+          <div class="blocked hidden" id="done-blocked" role="alert"></div>
           <div class="stats" id="done-stats"></div>
           <div class="sumbar" id="done-types"></div>
           <button type="button" class="linkbtn" id="done-toggle"></button>
@@ -210,7 +212,14 @@ LAPTOP_HTML = r"""<!doctype html>
   }
   $("picktoggle").addEventListener("click", function () { pickOpen = !pickOpen; renderPicked(); });
   $("pickclear").addEventListener("click", function () { picked = []; pickOpen = false; renderPicked(); });
-  function addFiles(list) { Array.prototype.forEach.call(list, function (f) { picked.push({ name: f.name, size: f.size }); }); renderPicked(); }
+  var HASH_CAP = 25 * 1048576;   // bigger files are checked by name only
+  function hashFile(f) {         // SHA-256 in the browser; only the digest is ever sent, never the contents
+    if (f.size > HASH_CAP || !(window.crypto && crypto.subtle)) return Promise.resolve("");
+    return f.arrayBuffer().then(function (b) { return crypto.subtle.digest("SHA-256", b); }).then(function (d) {
+      return Array.prototype.map.call(new Uint8Array(d), function (x) { return ("0" + x.toString(16)).slice(-2); }).join(""); })
+      .catch(function () { return ""; });
+  }
+  function addFiles(list) { Array.prototype.forEach.call(list, function (f) { picked.push({ name: f.name, size: f.size, hash: hashFile(f) }); }); renderPicked(); }
   $("pick").addEventListener("change", function (e) { addFiles(e.target.files); e.target.value = ""; });
   var drop = $("drop");
   ["dragover", "dragenter"].forEach(function (n) { drop.addEventListener(n, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
@@ -236,13 +245,23 @@ LAPTOP_HTML = r"""<!doctype html>
   }
   $("send").addEventListener("click", function () {
     var files = picked.slice(), dev = device; $("send").disabled = true; $("senderr").classList.add("hidden");
-    call("POST", "/live-demo/endpoint-events", { user_id: user, pc_role: "foreign", events: [{
-      kind: "file_copy", device: dev, via: "portal", filenames: files.map(function (f) { return f.name; }), sizes: files.map(function (f) { return f.size; }) }] })
-      .then(function () {
+    Promise.all(files.map(function (f) { return f.hash; })).then(function (hashes) {
+      return call("POST", "/live-demo/endpoint-events", { user_id: user, pc_role: "foreign", events: [{
+        kind: "file_copy", device: dev, via: "portal", filenames: files.map(function (f) { return f.name; }),
+        sizes: files.map(function (f) { return f.size; }), hashes: hashes }] }); })
+      .then(function (res) {
+        var blocked = (res && res.blocked) || [], stopped = {};
+        blocked.forEach(function (b) { stopped[b.name] = true; });
+        var box = $("done-blocked"); box.textContent = ""; box.classList.toggle("hidden", !blocked.length);
+        if (blocked.length) {
+          var h = document.createElement("b"); h.textContent = plural(blocked.length, "file") + " blocked and not sent"; box.appendChild(h);
+          blocked.slice(0, 8).forEach(function (b) { var l = document.createElement("div"); l.textContent = b.name + ": " + b.reason; box.appendChild(l); });
+          files = files.filter(function (f) { return !stopped[f.name]; });
+        }
         var rows = $("done-rows"); rows.textContent = "";
         files.forEach(function (f) { var tr = document.createElement("tr"); tr.appendChild(td(f.name)); tr.appendChild(td(ext(f.name))); tr.appendChild(td(fmtSize(f.size))); rows.appendChild(tr); });
         var total = sumOf(files), now = new Date();
-        $("done-title").textContent = plural(files.length, "file") + " sent to " + dev;
+        $("done-title").textContent = files.length ? plural(files.length, "file") + " sent to " + dev : "Nothing was sent to " + dev;
         $("done-meta").textContent = "Sent by " + $("name").textContent + " at " + now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " on " + now.toLocaleDateString();
         var st = $("done-stats"); st.textContent = "";
         [[String(files.length), "Files"], [fmtSize(total), "Total size"], [dev, "Device"]].forEach(function (p) {

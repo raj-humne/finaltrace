@@ -15,6 +15,11 @@ secret_files:
     - "product_roadmap*"
     - "signing_keys*"
 
+# Accounts whose "via: agent" reports are believed to be finished USB copies (facts the
+# server cannot stop). The same label from any other account is policy-checked.
+fact_reporters:
+  - usbagent
+
 # Addresses on these domains are internal; anything else is an external recipient.
 internal_domains:
   - dtaa.com

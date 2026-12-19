@@ -132,6 +132,11 @@ export function IncidentPage() {
             {liveSources[0].devices.length ? <> to <strong>{liveSources[0].devices.join(", ")}</strong></> : null}
             , last at {liveSources[0].last_ts}.
           </span>
+          {liveSources.reduce((n, s) => n + (s.blocked ?? 0), 0) > 0 && (
+            <span className="rounded-md border border-rose-400/60 px-2 py-0.5 text-xs font-semibold text-rose-300">
+              {liveSources.reduce((n, s) => n + (s.blocked ?? 0), 0)} secret file(s) blocked by policy
+            </span>
+          )}
         </div>
       )}
 

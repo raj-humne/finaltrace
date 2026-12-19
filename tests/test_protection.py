@@ -91,10 +91,26 @@ def test_portal_share_passes_the_seven_normal_files(auth_client):
     assert r.status_code == 200 and r.json()["blocked"] == []
 
 
-def test_agent_reported_usb_copies_are_facts_not_blocked(auth_client):
-    ev = {"kind": "file_copy", "device": "E:\\", "via": "agent", "filenames": ["client_database_export.csv"], "sizes": [1]}
-    r = auth_client.post(f"{API}/live-demo/endpoint-events", json={"user_id": "BA0001", "pc_role": "foreign", "events": [ev]})
-    assert r.json()["blocked"] == []          # already happened on the laptop; the agent can only report it
+def _usb_report(client, via):
+    ev = {"kind": "file_copy", "device": "E:\\", "filenames": ["client_database_export.csv"], "sizes": [1],
+          "_blocked": []}
+    if via:
+        ev["via"] = via
+    return client.post(f"{API}/live-demo/endpoint-events", json={"user_id": "BA0001", "pc_role": "foreign", "events": [ev]})
+
+
+@pytest.mark.parametrize("via", ["agent", "", "something-else"])
+def test_labelling_a_share_as_agent_does_not_skip_the_policy(auth_client, via):
+    r = _usb_report(auth_client, via)          # auth_client is not a registered fact reporter
+    assert [b["name"] for b in r.json()["blocked"]] == ["client_database_export.csv"]
+
+
+def test_a_registered_usb_agent_reports_finished_copies_as_facts():
+    from api.live_demo_endpoint import apply_policy
+    ev = {"kind": "file_copy", "via": "agent", "filenames": ["client_database_export.csv"]}
+    assert apply_policy([dict(ev)], account="usbagent") == []        # already happened; can only be reported
+    assert apply_policy([dict(ev)], account="someone") != []
+    assert apply_policy([{**ev, "via": "portal"}], account="usbagent") != []
 
 
 # ------------------------------------------------------------------ shared endpoints

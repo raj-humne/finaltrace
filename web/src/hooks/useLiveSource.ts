@@ -6,6 +6,7 @@ export interface LiveReporter {
   account: string;
   events: number;
   files: number;
+  blocked: number;
   last_ts: string;
   via: string[];
   devices: string[];

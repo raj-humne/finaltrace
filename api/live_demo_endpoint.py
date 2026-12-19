@@ -148,7 +148,6 @@ def build_rows(events: list[dict], who: "ld.Who", pc_role: str, now: dt.datetime
     return by_source, last
 
 
-ENFORCED_VIA = ("portal", "smtp", "extension")     # exits where we can still stop the action; "agent" only reports facts
 
 
 def _clean_hashes(ev: dict) -> list[str | None]:
@@ -161,15 +160,26 @@ def _clean_hashes(ev: dict) -> list[str | None]:
     return out
 
 
-def apply_policy(events: list[dict], policy: Policy | None = None) -> list[dict]:
-    """Run the secret-file policy over file-carrying events that came through an exit
-    we control. Blocked attempts stay in `events` (they are still evidence for the
+def _is_reported_fact(ev: dict, policy: Policy, account: str) -> bool:
+    """True only for a USB agent reporting a copy that already happened. The `via` label is
+    written by the client, so it is believed only from a registered reporter account
+    (config/protection.yaml `fact_reporters`); everyone else is policy-checked.
+    An empty account means an in-process caller, not an HTTP request."""
+    if str(ev.get("via") or "agent") != "agent":
+        return False
+    return not account or account in (policy.raw.get("fact_reporters") or [])
+
+
+def apply_policy(events: list[dict], policy: Policy | None = None, account: str = "") -> list[dict]:
+    """Run the secret-file policy over every file-carrying event except a registered USB
+    agent's report of a finished copy. Blocked attempts stay in `events` (they are still evidence for the
     detection engine); each blocked file gets a reason, recorded on the event as
     `_blocked` and written to the activity log. Returns the flat list of blocks."""
     policy = policy or load_policy()
     blocks: list[dict] = []
     for ev in events:
-        if ev.get("kind") not in ("file_copy", "email_send") or str(ev.get("via") or "agent") not in ENFORCED_VIA:
+        ev.pop("_blocked", None)          # never trust a client-supplied verdict
+        if ev.get("kind") not in ("file_copy", "email_send") or _is_reported_fact(ev, policy, account):
             continue
         names = [str(n) for n in (ev.get("filenames") or [])]
         decisions = policy.decide_all(zip(names, _clean_hashes(ev)))
@@ -198,7 +208,7 @@ def ingest(events: list[dict], user_id: str, pc_role: str, db: Session,
     cfg = cfg or load_config()
     now = now or ld.demo_now()
     who = ld._who(user_id)             # UnknownDemoAction if the employee is not in the dataset
-    blocked = apply_policy(events)
+    blocked = apply_policy(events, account=account)
     with ld._LOCK:
         seq = ld._next_ids()
         by_source, last_ts = build_rows(events, who, pc_role, now, seq)
@@ -286,9 +296,10 @@ def sources(user_id: str) -> dict:
             if a.get("user") != user_id:
                 continue
             r = by_acct.setdefault(a.get("account") or "(unknown)", {"account": a.get("account") or "(unknown)",
-                                   "events": 0, "files": 0, "last_ts": "", "via": set(), "devices": set()})
+                                   "events": 0, "files": 0, "blocked": 0, "last_ts": "", "via": set(), "devices": set()})
             r["events"] += 1
             r["files"] += len(a.get("files") or [])
+            r["blocked"] += len(a.get("blocked") or [])
             r["last_ts"] = max(r["last_ts"], a["ts"]) if r["last_ts"] else a["ts"]
             r["via"].add(a.get("via") or "agent")
             if a.get("device"):
