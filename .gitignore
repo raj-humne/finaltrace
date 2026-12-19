@@ -17,7 +17,7 @@ data/mitigation_payloads/
 .claude/
 
 # temporary local agent credentials
-agent/agent.local.env
+agent/*.local.env
 
 # live-demo runtime state (rows injected by the console, agent or portal)
 data/demo_live/_injected/

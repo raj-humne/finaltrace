@@ -1,0 +1,5 @@
+# Which demo employee each sign-in account reports as on the live dashboard.
+# Accounts not listed here use the employee given by the page link (?user=...),
+# falling back to AA0000.
+employee1: BA0001
+employee2: CA0002

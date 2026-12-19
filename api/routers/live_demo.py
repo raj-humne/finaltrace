@@ -27,6 +27,16 @@ router = APIRouter(prefix="/live-demo", tags=["live-demo"])
 _auth_router = APIRouter(dependencies=[Depends(get_current_account)])
 
 
+def _employee_for(account, requested: str) -> str:
+    """A signed-in account that has an entry in config/demo_employees.yaml always
+    reports as that employee, whatever the page link says."""
+    import yaml
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "config" / "demo_employees.yaml"
+    mapping = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return str((mapping or {}).get(account.username) or requested)
+
+
 @router.get("/laptop", response_class=HTMLResponse, include_in_schema=False)
 def laptop() -> HTMLResponse:
     from api.live_demo_laptop import LAPTOP_HTML
@@ -75,28 +85,28 @@ def endpoint_events(payload: dict, db: Session = Depends(get_db),
     from api.live_demo_endpoint import BadEndpointEvent, ingest
     try:
         return ingest(list(payload.get("events") or []),
-                      str(payload.get("user_id") or DEMO_USER_ID),
+                      _employee_for(account, str(payload.get("user_id") or DEMO_USER_ID)),
                       str(payload.get("pc_role") or "foreign"), db, account=account.username)
     except (BadEndpointEvent, UnknownDemoAction) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @_auth_router.get("/endpoint-status")
-def endpoint_status(user_id: str = DEMO_USER_ID) -> dict:
+def endpoint_status(user_id: str = DEMO_USER_ID, account=Depends(get_current_account)) -> dict:
     """Employee-page data: the agent's reported activity and the live verdict."""
     from api.live_demo_endpoint import status
     try:
-        return status(user_id)
+        return status(_employee_for(account, user_id))
     except UnknownDemoAction as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @_auth_router.get("/endpoint-sources")
-def endpoint_sources(user_id: str = DEMO_USER_ID) -> dict:
+def endpoint_sources(user_id: str = DEMO_USER_ID, account=Depends(get_current_account)) -> dict:
     """Which accounts reported live endpoint activity for an employee."""
     from api.live_demo_endpoint import sources
     try:
-        return sources(user_id)
+        return sources(_employee_for(account, user_id))
     except UnknownDemoAction as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
