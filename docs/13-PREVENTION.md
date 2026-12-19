@@ -168,7 +168,7 @@ All need a session cookie. Base path `/api/v1/live-demo`.
 | Warn | Tell the user before they act | **Not built** as a separate step. |
 | Justify | Ask the user for a reason | **Not built.** |
 | Restrict | Tighten by risk | **Built in policy.** Applied by the gateway and DNS filter when mail or lookups go through them. |
-| Block | Stop the action | **Partly built.** Server decision for secret files. Real stopping depends on the exit (gateway and extension, being built). Portal share is a demo. USB is not blocked. |
+| Block | Stop the action | **Partly built.** Server decision for secret files. Real stopping depends on the exit (gateway and extension). Portal share is a demo. USB is not blocked. |
 
 Analyst-side response also exists: the automated mitigation pipeline
 (`docs/11-MITIGATION.md`). Its remediation target is a mock receiver.
