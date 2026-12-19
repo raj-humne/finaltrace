@@ -104,6 +104,11 @@ def redact(name: str) -> str:
     return hashlib.sha256(stem.encode()).hexdigest()[:10] + ext
 
 
+def _local_now() -> datetime:
+    """Laptop clock with its UTC offset, so the server can convert to demo time."""
+    return datetime.now().astimezone()
+
+
 @dataclass
 class Watcher:
     """Pure state machine: feed it what is visible now, it returns the events.
@@ -123,7 +128,7 @@ class Watcher:
                 "sizes": [int(st["files"].get(n, (0, 0))[0]) for n in names]}
 
     def step_devices(self, current: dict[str, str] | None,
-                     wall: Callable[[], datetime] = datetime.now) -> list[dict]:
+                     wall: Callable[[], datetime] = _local_now) -> list[dict]:
         """USB plug-in / removal from the device list (works for phones too)."""
         if current is None:
             return []
@@ -143,7 +148,7 @@ class Watcher:
         return ev
 
     def step(self, visible: dict[str, dict[str, tuple[int, float]]], now: float,
-             wall: Callable[[], datetime] = datetime.now) -> list[dict]:
+             wall: Callable[[], datetime] = _local_now) -> list[dict]:
         events: list[dict] = []
         first_poll = not self.started
         self.started = True

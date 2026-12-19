@@ -88,8 +88,8 @@ def _ts(raw: str | None, now: dt.datetime) -> dt.datetime:
         ts = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
     except ValueError as exc:
         raise BadEndpointEvent(f"bad timestamp: {raw!r}") from exc
-    if ts.tzinfo is not None:          # agent sends local time; keep it as naive local, like the CSVs
-        ts = ts.astimezone().replace(tzinfo=None)
+    if ts.tzinfo is not None:          # agent sends its local time with offset; convert to demo (India) time, naive like the CSVs
+        ts = ts.astimezone(ld.DEMO_TZ).replace(tzinfo=None)
     return max(min(ts, now + MAX_FUTURE), ld.LIVE_START)
 
 
@@ -145,7 +145,7 @@ def ingest(events: list[dict], user_id: str, pc_role: str, db: Session,
     if pc_role not in ("foreign", "own"):
         raise BadEndpointEvent("pc_role must be 'foreign' or 'own'")
     cfg = cfg or load_config()
-    now = now or dt.datetime.now().replace(microsecond=0)
+    now = now or ld.demo_now()
     who = ld._who(user_id)             # UnknownDemoAction if the employee is not in the dataset
     with ld._LOCK:
         seq = ld._next_ids()

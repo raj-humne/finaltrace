@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import os
 import threading
 import uuid
 from pathlib import Path
@@ -239,7 +240,7 @@ def _injection_anchor(user_id: str, span: dt.timedelta = dt.timedelta(0)) -> dt.
     scenario *ends* at now. Never earlier than just after this employee's
     last injected event (their steps stay in order and join one incident)
     or the baseline's end. Other employees' attacks do not push it."""
-    now = dt.datetime.now().replace(microsecond=0)
+    now = demo_now()
     candidates = [now - span, LIVE_START]
     latest = _latest_injected_ts(user_id)
     if latest is not None:
@@ -259,6 +260,17 @@ def _append_rows(path: Path, fieldnames: list[str], rows: list[dict]) -> None:
                 w.writeheader()
             for row in rows:
                 w.writerow(row)
+
+
+# Every time the demo writes (attack console, employee page, USB agent) is Indian
+# Standard Time, whatever time zone the server runs in (Render is UTC). India has no
+# daylight saving, so a fixed offset is exact. Override: SENTINEL_DEMO_UTC_OFFSET_MIN.
+DEMO_TZ = dt.timezone(dt.timedelta(minutes=int(os.environ.get("SENTINEL_DEMO_UTC_OFFSET_MIN", "330"))))
+
+
+def demo_now() -> dt.datetime:
+    """Current demo time: naive India time, the same shape as the CSV timestamps."""
+    return dt.datetime.now(DEMO_TZ).replace(tzinfo=None, microsecond=0)
 
 
 def _fmt(ts: dt.datetime) -> str:

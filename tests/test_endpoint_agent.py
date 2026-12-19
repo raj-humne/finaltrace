@@ -211,3 +211,19 @@ def test_agent_reported_devices_are_listed_by_a_server_with_no_usb_port(auth_cli
     assert auth_client.get(f"{API}/live-demo/endpoint-devices").json() == {"devices": ["Redmi 13C 5G"]}
     monkeypatch.setitem(ep._AGENT_DEVS, "t", time.monotonic() - ep.AGENT_REPORT_TTL - 1)   # agent went quiet
     assert auth_client.get(f"{API}/live-demo/endpoint-devices").json() == {"devices": []}
+
+
+def test_demo_clock_is_india_time_whatever_the_server_zone():
+    """Render runs on UTC; the demo must still stamp events in Indian time (UTC+05:30)."""
+    import datetime as dt
+
+    from api import live_demo as ld
+    from api import live_demo_endpoint as ep
+    assert ld.DEMO_TZ.utcoffset(None) == dt.timedelta(hours=5, minutes=30)
+    utc_now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    assert abs((ld.demo_now() - utc_now) - dt.timedelta(hours=5, minutes=30)) < dt.timedelta(seconds=5)
+    now = dt.datetime(2026, 12, 19, 18, 0, 0)
+    # an agent on a UTC laptop and one on an IST laptop report the same instant -> same demo time
+    a = ep._ts("2026-12-19T12:30:00+00:00", now)
+    b = ep._ts("2026-12-19T18:00:00+05:30", now)
+    assert a == b == dt.datetime(2026, 12, 19, 18, 0, 0)
