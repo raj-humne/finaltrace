@@ -138,7 +138,8 @@ def lane(user_id: str = DEMO_USER_ID) -> dict:
 
 
 @_auth_router.post("/check-files")
-def check_files(payload: dict) -> dict:
+def check_files(payload: dict, db: Session = Depends(get_db),
+                account=Depends(get_current_account)) -> dict:
     """Allow/block per file, from names + SHA-256 hashes only (never contents). Used by the
     browser extension before a file leaves the browser."""
     from engine.protect import load_policy
@@ -152,7 +153,18 @@ def check_files(payload: dict) -> dict:
             raise HTTPException(status_code=400, detail="each file needs a name")
         h = f.get("sha256")
         out.append(policy.decide(f["name"], h if isinstance(h, str) else None).as_dict())
+    from api import block_alerts
+    block_alerts.record(db, account=account.username, user_id=_employee_for(account, DEMO_USER_ID),
+                        via="extension", names=[d["name"] for d in out if not d["allow"]],
+                        site=str(payload.get("site") or ""))
     return {"decisions": out}
+
+
+@_auth_router.get("/alerts")
+def alerts(db: Session = Depends(get_db)) -> dict:
+    """Recent blocked secret-file attempts, newest first, for the admin portal."""
+    from api import block_alerts
+    return {"alerts": block_alerts.recent(db)}
 
 
 @_auth_router.get("/protected-hashes")

@@ -44,13 +44,13 @@ async function refreshPolicy() {
   }
 }
 
-async function check(files) {
+async function check(files, site) {
   const { apiBase } = await settings();
   const askServer = async (list) => {
     const out = [];
     for (let i = 0; i < list.length; i += 200) {   // server limit per request
       const chunk = list.slice(i, i + 200).map((f) => (f.sha256 ? { name: f.name, sha256: f.sha256 } : { name: f.name }));
-      out.push(...(await api(apiBase, "/check-files", { files: chunk })).decisions);
+      out.push(...(await api(apiBase, "/check-files", { files: chunk, site })).decisions);
     }
     return out;
   };
@@ -82,7 +82,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== "st-check" || !Array.isArray(msg.files)) return false;
   let device = "";
   try { device = new URL(sender.url).hostname; } catch (e) { /* no url */ }
-  check(msg.files).then(
+  check(msg.files, device || "local-page").then(
     (result) => { sendResponse(result); report(msg.files, device || "local-page"); },
     () => sendResponse(null)
   );

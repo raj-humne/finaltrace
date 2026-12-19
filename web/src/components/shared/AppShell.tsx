@@ -8,6 +8,7 @@ import { useAuth } from "@/state/auth";
 import { CommandPalette } from "./CommandPalette";
 import KineticGrid from "@/components/ui/kinetic-grid";
 import { useGsap3DTilt } from "@/hooks/useGsap3DTilt";
+import { SecretAlerts } from "@/components/shared/SecretAlerts";
 
 const NAV = [
   { to: "/incidents", label: "Queue" },
@@ -222,6 +223,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className="mx-auto max-w-[1400px] px-4 py-6 relative z-10">{children}</main>
+      <SecretAlerts />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </KineticGrid>
   );

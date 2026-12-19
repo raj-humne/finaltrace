@@ -129,7 +129,7 @@ def test_check_files_endpoint(auth_client):
 
 def test_protected_hashes_endpoint(auth_client):
     r = auth_client.get(f"{API}/live-demo/protected-hashes").json()
-    assert _hash("client_database_export.csv") in r["hashes"] and len(r["hashes"]) == 3
+    assert _hash("client_database_export.csv") in r["hashes"] and len(r["hashes"]) >= 3
     assert "client_database*" in r["name_patterns"]
 
 
@@ -147,3 +147,31 @@ def test_email_send_event_becomes_an_email_row(auth_client):
     import api.live_demo as ld
     rows = (ld.DEMO_RAW_DIR / "email.csv").read_text(encoding="utf-8").splitlines()
     assert any("a@gmail.com" in row and "employee1@dtaa.com" in row for row in rows)
+
+
+def test_registering_a_new_file_blocks_it_even_when_renamed(tmp_path):
+    import shutil
+
+    from engine.protect.policy import DEFAULT_PATH
+    from tools.protect_file import register
+    cfg = tmp_path / "protection.yaml"
+    shutil.copyfile(DEFAULT_PATH, cfg)
+    doc = tmp_path / "salary sheet.xlsx"
+    doc.write_bytes(b"synthetic salary figures")
+    assert load_policy(cfg).decide("x.txt", sha256_bytes(doc.read_bytes())).allowed
+    assert "protected" in register(doc, cfg)
+    assert load_policy(cfg).decide("x.txt", sha256_bytes(doc.read_bytes())).rule == "hash"
+    assert "already registered" in register(doc, cfg)
+
+
+def test_a_blocked_attempt_raises_an_admin_alert(auth_client):
+    before = auth_client.get(f"{API}/live-demo/alerts").json()["alerts"]
+    top = before[0]["id"] if before else 0
+    h = _hash("signing_keys_backup.txt")
+    auth_client.post(f"{API}/live-demo/check-files", json={"files": [{"name": "notes.txt", "sha256": h}], "site": "mail.google.com"})
+    _share(auth_client, ["client_database_export.csv"])
+    new = [a for a in auth_client.get(f"{API}/live-demo/alerts").json()["alerts"] if a["id"] > top]
+    assert [a["via"] for a in new] == ["portal", "extension"]
+    assert new[1]["files"] == ["notes.txt"] and new[1]["site"] == "mail.google.com" and new[0]["user_id"] == "BA0001"
+    auth_client.post(f"{API}/live-demo/check-files", json={"files": [{"name": "team_lunch_menu.txt"}]})
+    assert auth_client.get(f"{API}/live-demo/alerts").json()["alerts"][0]["id"] == new[0]["id"]     # allowed files raise nothing

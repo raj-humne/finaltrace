@@ -20,6 +20,7 @@ import uuid
 
 from sqlalchemy.orm import Session
 
+from api import block_alerts
 from api import live_demo as ld
 from engine.core.config import Config, load_config
 from engine.protect import Policy, load_policy
@@ -209,6 +210,12 @@ def ingest(events: list[dict], user_id: str, pc_role: str, db: Session,
     now = now or ld.demo_now()
     who = ld._who(user_id)             # UnknownDemoAction if the employee is not in the dataset
     blocked = apply_policy(events, account=account)
+    # Alert the admin portal at once, before the slow re-score. The browser extension's
+    # blocks are already recorded by /check-files, so they are not recorded twice.
+    for ev in events:
+        if ev.get("_blocked") and ev.get("via") != "extension":
+            block_alerts.record(db, account=account, user_id=user_id, via=str(ev.get("via") or "agent"),
+                                names=[b["name"] for b in ev["_blocked"]], site=str(ev.get("device") or ""))
     with ld._LOCK:
         seq = ld._next_ids()
         by_source, last_ts = build_rows(events, who, pc_role, now, seq)
